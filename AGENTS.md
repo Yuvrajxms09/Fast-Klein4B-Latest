@@ -34,7 +34,9 @@ Read these before changing code or launching Modal:
    corrected eager evidence and the current compiled DCT/SelfLift results.
 5. [`docs/FLUX_108MS_PORT_ANALYSIS.md`](docs/FLUX_108MS_PORT_ANALYSIS.md) —
    the port and validation record for the 108/105 ms optimization stack.
-6. This repository's `README.md`, `modal_bench_inference_nvfp4.py`,
+6. [`docs/FLUX_CLEAN_PROFILING.md`](docs/FLUX_CLEAN_PROFILING.md) — active
+   PyTorch Profiler/Nsight Systems status, capture contract, and Volume layout.
+7. This repository's `README.md`, `modal_bench_inference_nvfp4.py`,
    `klein_pipeline.py`, `cache_dit_klein.py`, `taef2_vae.py`, and the vendored
    dependency provenance files.
 

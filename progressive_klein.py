@@ -7,12 +7,29 @@ prompt, VAE, denoiser, scheduler, and decode helpers.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 from typing import Any
 
 import torch
 import torch.nn.functional as F
 from diffusers.utils.torch_utils import randn_tensor
+
+
+@contextmanager
+def _profile_scope(name: str, enabled: bool):
+    """Emit a balanced PyTorch/NVTX range without changing the request path."""
+    if not enabled:
+        yield
+        return
+    import torch.profiler
+
+    with torch.profiler.record_function(name):
+        torch.cuda.nvtx.range_push(name)
+        try:
+            yield
+        finally:
+            torch.cuda.nvtx.range_pop()
 
 
 def _dct_1d(x: torch.Tensor) -> torch.Tensor:
@@ -457,6 +474,7 @@ def run_progressive_request(
     noise_shift: float = 0.97,
     allow_taef2_selflift: bool = False,
     overlap_preparation: bool = False,
+    profile_annotations: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
     """Run one four-step progressive Klein request.
 
@@ -504,16 +522,17 @@ def run_progressive_request(
     pipe._current_timestep = None
     pipe._interrupt = False
     generator = torch.Generator(device=device).manual_seed(int(generator_seed))
-    prompt_embeds, text_ids, condition_image_latents, condition_image_ids = (
-        _prepare_prompt_and_condition(
-            pipe,
-            prompt=prompt,
-            full_image=full_image,
-            generator=generator,
-            device=device,
-            overlap_preparation=overlap_preparation,
+    with _profile_scope("flux_clean.prepare_prompt_and_condition", profile_annotations):
+        prompt_embeds, text_ids, condition_image_latents, condition_image_ids = (
+            _prepare_prompt_and_condition(
+                pipe,
+                prompt=prompt,
+                full_image=full_image,
+                generator=generator,
+                device=device,
+                overlap_preparation=overlap_preparation,
+            )
         )
-    )
 
     dtype = prompt_embeds.dtype
     num_channels_latents = pipe.transformer.config.in_channels // 4
@@ -570,26 +589,29 @@ def run_progressive_request(
         getattr(getattr(pipe.scheduler, "config", None), "num_train_timesteps", 1000)
     )
     for step_index in range(transition_step):
-        last_sample = low_latents.clone()
-        last_sigma = (timesteps[step_index] / timestep_scale).detach().clone()
-        pipe._current_timestep = timesteps[step_index]
-        noise_prediction, _ = _denoise_one(
-            pipe,
-            latents=low_latents,
-            latent_ids=low_latent_ids,
-            image_latents=condition_image_latents,
-            image_latent_ids=condition_image_ids,
-            prompt_embeds=prompt_embeds,
-            text_ids=text_ids,
-            timestep=timesteps[step_index],
-        )
-        last_noise_prediction = noise_prediction
-        low_latents = pipe.scheduler.step(
-            noise_prediction,
-            timesteps[step_index],
-            low_latents,
-            return_dict=False,
-        )[0]
+        with _profile_scope(
+            f"flux_clean.denoise_step_{step_index + 1}", profile_annotations
+        ):
+            last_sample = low_latents.clone()
+            last_sigma = (timesteps[step_index] / timestep_scale).detach().clone()
+            pipe._current_timestep = timesteps[step_index]
+            noise_prediction, _ = _denoise_one(
+                pipe,
+                latents=low_latents,
+                latent_ids=low_latent_ids,
+                image_latents=condition_image_latents,
+                image_latent_ids=condition_image_ids,
+                prompt_embeds=prompt_embeds,
+                text_ids=text_ids,
+                timestep=timesteps[step_index],
+            )
+            last_noise_prediction = noise_prediction
+            low_latents = pipe.scheduler.step(
+                noise_prediction,
+                timesteps[step_index],
+                low_latents,
+                return_dict=False,
+            )[0]
 
     transition_sigma = pipe.scheduler.sigmas[transition_step]
     transition_stats: dict[str, Any] = {
@@ -603,61 +625,64 @@ def run_progressive_request(
 
     scheduler_state_before = _snapshot_scheduler_state(pipe.scheduler)
     transition_timestep = timesteps[transition_step]
-    if mode == "dct_rewind":
-        low_spatial = _unpack(
-            pipe,
-            low_latents,
-            low_latent_ids,
-            low_height // (pipe.vae_scale_factor * 2),
-            low_width // (pipe.vae_scale_factor * 2),
-        )
-        full_spatial, effective_sigma = dct_upsample_2x(
-            low_spatial,
-            transition_sigma,
-            int(generator_seed) + 10_000,
-            rewind=True,
-        )
-        timesteps, transition_timestep = _patch_scheduler_transition(
-            pipe.scheduler, timesteps, transition_step, effective_sigma
-        )
-        low_latents = _pack(pipe, full_spatial)
-        transition_stats["effective_sigma"] = float(effective_sigma.detach().cpu())
-        transition_stats["correction"] = "sglang_dct_rewind"
-    else:
-        if last_noise_prediction is None or last_sample is None or last_sigma is None:
-            raise RuntimeError(
-                "SelfLift transition is missing the final low-resolution pre-step state"
+    with _profile_scope(
+        f"flux_clean.transition_{mode}", profile_annotations
+    ):
+        if mode == "dct_rewind":
+            low_spatial = _unpack(
+                pipe,
+                low_latents,
+                low_latent_ids,
+                low_height // (pipe.vae_scale_factor * 2),
+                low_width // (pipe.vae_scale_factor * 2),
             )
-        full_condition_seed = torch.Generator(device=device).manual_seed(
-            int(generator_seed) + 10_000
-        )
-        low_latent_h = low_height // (pipe.vae_scale_factor * 2)
-        low_latent_w = low_width // (pipe.vae_scale_factor * 2)
-        low_latents, correction_stats, effective_sigma = _selflift_zero_transition(
-            pipe,
-            clean_sample=last_sample,
-            low_latent_ids=low_latent_ids,
-            low_height=low_latent_h,
-            low_width=low_latent_w,
-            full_height=full_height,
-            full_width=full_width,
-            low_noise_prediction=last_noise_prediction,
-            clean_sigma=last_sigma,
-            transition_sigma=transition_sigma,
-            generator=full_condition_seed,
-            rho=rho,
-            w_min=w_min,
-            w_max=w_max,
-            noise_shift=noise_shift,
-            allow_taef2_selflift=allow_taef2_selflift,
-        )
-        transition_stats.update(correction_stats)
-        transition_stats["correction"] = "selflift_zero"
-        if allow_taef2_selflift:
-            transition_stats["vae_contract"] = "taef2_approximation"
-        timesteps, transition_timestep = _patch_scheduler_transition(
-            pipe.scheduler, timesteps, transition_step, effective_sigma
-        )
+            full_spatial, effective_sigma = dct_upsample_2x(
+                low_spatial,
+                transition_sigma,
+                int(generator_seed) + 10_000,
+                rewind=True,
+            )
+            timesteps, transition_timestep = _patch_scheduler_transition(
+                pipe.scheduler, timesteps, transition_step, effective_sigma
+            )
+            low_latents = _pack(pipe, full_spatial)
+            transition_stats["effective_sigma"] = float(effective_sigma.detach().cpu())
+            transition_stats["correction"] = "sglang_dct_rewind"
+        else:
+            if last_noise_prediction is None or last_sample is None or last_sigma is None:
+                raise RuntimeError(
+                    "SelfLift transition is missing the final low-resolution pre-step state"
+                )
+            full_condition_seed = torch.Generator(device=device).manual_seed(
+                int(generator_seed) + 10_000
+            )
+            low_latent_h = low_height // (pipe.vae_scale_factor * 2)
+            low_latent_w = low_width // (pipe.vae_scale_factor * 2)
+            low_latents, correction_stats, effective_sigma = _selflift_zero_transition(
+                pipe,
+                clean_sample=last_sample,
+                low_latent_ids=low_latent_ids,
+                low_height=low_latent_h,
+                low_width=low_latent_w,
+                full_height=full_height,
+                full_width=full_width,
+                low_noise_prediction=last_noise_prediction,
+                clean_sigma=last_sigma,
+                transition_sigma=transition_sigma,
+                generator=full_condition_seed,
+                rho=rho,
+                w_min=w_min,
+                w_max=w_max,
+                noise_shift=noise_shift,
+                allow_taef2_selflift=allow_taef2_selflift,
+            )
+            transition_stats.update(correction_stats)
+            transition_stats["correction"] = "selflift_zero"
+            if allow_taef2_selflift:
+                transition_stats["vae_contract"] = "taef2_approximation"
+            timesteps, transition_timestep = _patch_scheduler_transition(
+                pipe.scheduler, timesteps, transition_step, effective_sigma
+            )
 
     # The reference image conditioning is encoded once at the requested output
     # resolution and reused at both progressive resolutions, matching SGLang's
@@ -667,22 +692,25 @@ def run_progressive_request(
     pipe._denoiser_static_ids_key = None
     pipe._current_timestep = transition_timestep
     try:
-        noise_prediction, _ = _denoise_one(
-            pipe,
-            latents=low_latents,
-            latent_ids=full_latent_ids,
-            image_latents=condition_image_latents,
-            image_latent_ids=condition_image_ids,
-            prompt_embeds=prompt_embeds,
-            text_ids=text_ids,
-            timestep=transition_timestep,
-        )
-        full_latents = pipe.scheduler.step(
-            noise_prediction,
-            transition_timestep,
-            low_latents,
-            return_dict=False,
-        )[0]
+        with _profile_scope(
+            f"flux_clean.denoise_step_{transition_step + 1}", profile_annotations
+        ):
+            noise_prediction, _ = _denoise_one(
+                pipe,
+                latents=low_latents,
+                latent_ids=full_latent_ids,
+                image_latents=condition_image_latents,
+                image_latent_ids=condition_image_ids,
+                prompt_embeds=prompt_embeds,
+                text_ids=text_ids,
+                timestep=transition_timestep,
+            )
+            full_latents = pipe.scheduler.step(
+                noise_prediction,
+                transition_timestep,
+                low_latents,
+                return_dict=False,
+            )[0]
     finally:
         _restore_scheduler_state(pipe.scheduler, scheduler_state_before)
         pipe._current_timestep = None
@@ -694,7 +722,8 @@ def run_progressive_request(
         full_grid_height,
         full_grid_width,
     )
-    decoded = _decode(pipe, final_vae_latents)
+    with _profile_scope("flux_clean.final_vae_decode", profile_annotations):
+        decoded = _decode(pipe, final_vae_latents)
     images = pipe.image_processor.postprocess(decoded, output_type="pil")
     return images[0], {
         "mode": mode,

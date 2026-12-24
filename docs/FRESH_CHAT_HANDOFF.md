@@ -63,6 +63,14 @@ native-VAE SGLang SelfLift parity. Full details, timing boundaries, and Modal
 artifact paths are in [`FLUX_PROGRESSIVE_RESULTS.md`](FLUX_PROGRESSIVE_RESULTS.md)
 and [`FLUX_108MS_PORT_ANALYSIS.md`](FLUX_108MS_PORT_ANALYSIS.md).
 
+The active compiled profiler pass is documented in
+[`FLUX_CLEAN_PROFILING.md`](FLUX_CLEAN_PROFILING.md). PyTorch Profiler and
+Nsight Systems are the two working tools for this Modal workload. Nsight
+Compute is the problematic tool: it fails before counter collection with the
+worker's unavailable profiler library/LOP initialization error. The four
+compiled captures use the same four-step, 576x384, `cutlass-final` request for
+DCT rewind + TAEF2 and SelfLift-zero + TAEF2.
+
 ## Reference implementation
 
 The active branch is:
