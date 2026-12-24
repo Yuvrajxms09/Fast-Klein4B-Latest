@@ -49,13 +49,16 @@ branch uses:
 
 - `black-forest-labs/FLUX.2-klein-4B`;
 - Torch `2.11.0` from the CUDA 13.0 wheel index;
-- TorchAO `0.17.0` with dynamic W4A4 NVFP4 weights/activations;
+- vendored TorchAO at revision
+  `5f2baf9d575cf732362594c998c399902942531f`, with dynamic W4A4 NVFP4
+  weights/activations;
 - MSLK CUDA `1.1.0`;
 - the branch's Transformers revision;
 - TAEF2 for image encode/decode, with channels-last layout;
 - the first 27 Qwen decoder layers, because Klein consumes hidden states 9,
   18, and 27;
-- 109 NVFP4 transformer linear layers and 189 NVFP4 Qwen linear layers;
+- 109 baseline transformer NVFP4 linears, reduced to 89 active fused linears in
+  the `cutlass-final` topology, and 189 NVFP4 Qwen linear layers;
 - native attention;
 - `torch.compile` with static shapes and the branch's documented
   `max-autotune` / `max-autotune-no-cudagraphs` boundaries;
@@ -260,11 +263,10 @@ reference results, archived Qwen/SpotEdit work, and the next authorized step.
 
 ## Data and repository boundaries
 
-- Keep model weights, LoRAs, Modal Volumes, HF tokens, Modal credentials,
-  profiler databases, and local environment files out of Git.
 - Keep model weights, Modal Volumes, and profiler databases outside Git. The
   vendored dependency snapshots in this repository are allowed and must retain
-  their exact provenance revisions.
+  their exact provenance revisions. Keep HF tokens, Modal credentials, and
+  local environment files out of Git as well.
 - Never print `HF_TOKEN`, Modal proxy credentials, or full environment dumps.
 - Use English only in user-facing documentation and responses. Do not mix
   Hindi, Hinglish, or other languages unless explicitly requested.
