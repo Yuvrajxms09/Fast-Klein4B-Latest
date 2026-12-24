@@ -124,6 +124,7 @@ def build_taef2_diffusers_vae(
     class DiffusersTAEF2Wrapper(torch.nn.Module):
         def __init__(self) -> None:
             super().__init__()
+            self._is_taef2 = True
             self.dtype = dtype
             self.taesd = taesd_cls(
                 encoder_path=None,
