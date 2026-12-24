@@ -1,0 +1,5 @@
+checkpoint,median_ms,mean_ms,p95_ms,samples,speedup_vs_bf16_baseline,latency_reduction_pct_vs_bf16_baseline,gpu,resolution,steps,notes
+BF16 / default baseline,294.4069,300.1497,307.7970,20,1.0000,0.0000,RTX PRO 6000 (Modal),576x384,4,Full Qwen path and original VAE; eager BF16 reference.
+Text encoder trim + TAEF2 VAE,258.5300,258.4738,261.1463,20,1.1388,12.1861,RTX PRO 6000 (Modal),576x384,4,"Qwen 27/36 layers, LM head skipped, TAEF2, channels-last and fused VAE QKV."
+NVFP4 quantization + torch.compile,115.3633,115.0121,116.4914,20,2.5520,60.8150,RTX PRO 6000 (Modal),576x384,4,"NVFP4 with transformer, text encoder, and VAE encode/decode compile paths."
+Reducing dispatch overhead,108.5537,109.0321,111.5828,20,2.7121,63.1280,RTX PRO 6000 (Modal),576x384,4,Bypasses TorchAO NVFP4 tensor-subclass linear path; raw-tensor MSLK quantization and Torch scaled-mm. E2E timing does not isolate dispatch overhead.

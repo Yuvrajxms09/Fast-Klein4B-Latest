@@ -1,0 +1,3629 @@
+{
+  "title": "Klein 4B sectional end-to-end benchmark ladder",
+  "measurement": {
+    "gpu": "Modal RTX PRO 6000",
+    "resolution": "576x384",
+    "steps": 4,
+    "unique_prompts_per_checkpoint": 20,
+    "timing_metric": "wall-clock end-to-end latency (wall_ms)",
+    "timed_work": "prompt encoding, input VAE encoding, denoising, VAE decoding, PIL output",
+    "attention": "native",
+    "cache": "disabled",
+    "internal_profiler_validation": false,
+    "nsight_capture": false,
+    "warmup_excluded": true,
+    "quality_scope": "latency measurements only; no image-quality evaluation included",
+    "known_quality_caveat": "NVFP4 Qwen text-encoder embedding spot-check on 3 prompts recorded minimum cosine 0.8056 versus BF16; do not claim quality parity from these latency runs."
+  },
+  "stages": {
+    "bf16_baseline": {
+      "source_file": "stage0-bf16-default.json",
+      "wall_ms": [
+        296.7045660000025,
+        300.48666300000093,
+        299.26495400000164,
+        292.7828380000008,
+        294.64677600000044,
+        296.15358600000263,
+        292.2373070000006,
+        296.08941900000116,
+        296.5431110000019,
+        293.71936400000106,
+        289.974376,
+        291.43491000000313,
+        293.6628649999982,
+        290.7427459999994,
+        296.88430499999896,
+        290.7178179999974,
+        292.13302499999827,
+        302.8494990000006,
+        401.79976199999953,
+        294.1669560000015
+      ],
+      "wall_summary_ms": {
+        "mean": 300.1497423000005,
+        "median": 294.40686600000095,
+        "min": 289.974376,
+        "p95": 307.7970121500006
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "torch-scaled-mm",
+      "nvfp4_gemm_backend": "torch-scaled-mm",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": false,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": false,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": false,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": false,
+        "fuse_qkv_before_quantization": false,
+        "fuse_vae_qkv": false,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "torch-scaled-mm",
+        "output_type": "pil",
+        "overlap_preparation": false,
+        "use_taef2": false,
+        "vae_channels_last": false
+      },
+      "text_encoder_validation": {
+        "backend": "bf16",
+        "base_model_forward": false,
+        "embedding_parity": [
+          {
+            "cosine": 0.9999998807907104,
+            "max_abs": 0.0,
+            "prompt": "from top angle",
+            "relative_l2": 0.0
+          },
+          {
+            "cosine": 0.9999998211860657,
+            "max_abs": 0.0,
+            "prompt": "on a bike",
+            "relative_l2": 0.0
+          },
+          {
+            "cosine": 1.0000001192092896,
+            "max_abs": 0.0,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.0
+          }
+        ],
+        "executed_decoder_layers": 36,
+        "lm_head_skipped": false,
+        "minimum_cosine": 0.9999998211860657,
+        "nvfp4_linear_count": 0,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": null,
+        "requested": false,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": null,
+      "fused_qkv_packing": {
+        "report": null,
+        "requested": false
+      },
+      "prompt_and_vae_encode_overlapped": false,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    },
+    "remove_work": {
+      "source_file": "stage1-remove-work.json",
+      "wall_ms": [
+        261.1437980000027,
+        260.2716899999997,
+        261.19403100000227,
+        259.2551920000012,
+        259.95760099999995,
+        258.3099419999968,
+        259.9717850000012,
+        258.6796220000025,
+        258.886308000001,
+        260.31117899999856,
+        258.38040000000007,
+        257.98251600000197,
+        257.15391600000004,
+        259.1698449999989,
+        256.78465800000083,
+        256.4241460000005,
+        255.0756949999986,
+        257.1879939999988,
+        256.6337680000004,
+        256.70122999999734
+      ],
+      "wall_summary_ms": {
+        "mean": 258.4737658000002,
+        "median": 258.5300110000013,
+        "min": 255.0756949999986,
+        "p95": 261.14630965000265
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "torch-scaled-mm",
+      "nvfp4_gemm_backend": "torch-scaled-mm",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": false,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": false,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": false,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": false,
+        "fuse_qkv_before_quantization": false,
+        "fuse_vae_qkv": true,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "torch-scaled-mm",
+        "output_type": "pil",
+        "overlap_preparation": false,
+        "use_taef2": true,
+        "vae_channels_last": true
+      },
+      "text_encoder_validation": {
+        "backend": "bf16",
+        "base_model_forward": true,
+        "embedding_parity": [
+          {
+            "cosine": 0.814251184463501,
+            "max_abs": 16257.0703125,
+            "prompt": "from top angle",
+            "relative_l2": 0.5805191993713379
+          },
+          {
+            "cosine": 0.813111424446106,
+            "max_abs": 16257.0703125,
+            "prompt": "on a bike",
+            "relative_l2": 0.5821133255958557
+          },
+          {
+            "cosine": 0.8147600293159485,
+            "max_abs": 16257.0703125,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.5798032283782959
+          }
+        ],
+        "executed_decoder_layers": 27,
+        "lm_head_skipped": true,
+        "minimum_cosine": 0.813111424446106,
+        "nvfp4_linear_count": 0,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": null,
+        "requested": false,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": null,
+      "fused_qkv_packing": {
+        "report": null,
+        "requested": false
+      },
+      "prompt_and_vae_encode_overlapped": false,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    },
+    "nvfp4_eager": {
+      "source_file": "stage2-nvfp4-eager.json",
+      "wall_ms": [
+        270.4433030000075,
+        270.61994400000344,
+        275.99245900000824,
+        278.804928999989,
+        271.33309100000247,
+        268.26728999998295,
+        269.83168099999943,
+        272.25058499999477,
+        310.93904300001896,
+        288.1825860000049,
+        269.8870819999968,
+        270.6044549999831,
+        270.52984499999866,
+        271.4254779999976,
+        284.7710859999779,
+        272.4586380000176,
+        271.46754800000394,
+        273.52119299999345,
+        271.7682640000021,
+        271.4158619999978
+      ],
+      "wall_summary_ms": {
+        "mean": 275.225718099999,
+        "median": 271.4465130000008,
+        "min": 268.26728999998295,
+        "p95": 289.3204088500056
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "torch-scaled-mm",
+      "nvfp4_gemm_backend": "torch-scaled-mm",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": false,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": false,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": false,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": false,
+        "fuse_qkv_before_quantization": false,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "torch-scaled-mm",
+        "output_type": "pil",
+        "overlap_preparation": false
+      },
+      "text_encoder_validation": {
+        "backend": "torchao-nvfp4",
+        "base_model_forward": true,
+        "embedding_parity": [
+          {
+            "cosine": 0.8097407817840576,
+            "max_abs": 16257.0703125,
+            "prompt": "from top angle",
+            "relative_l2": 0.5880861282348633
+          },
+          {
+            "cosine": 0.8055755496025085,
+            "max_abs": 16257.0703125,
+            "prompt": "on a bike",
+            "relative_l2": 0.593862771987915
+          },
+          {
+            "cosine": 0.8097468018531799,
+            "max_abs": 16257.0703125,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.5876901745796204
+          }
+        ],
+        "executed_decoder_layers": 27,
+        "lm_head_skipped": true,
+        "minimum_cosine": 0.8055755496025085,
+        "nvfp4_linear_count": 189,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": null,
+        "requested": false,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": {
+        "enabled": false,
+        "expected_nvfp4_gemms_per_step": 109,
+        "fallback": null,
+        "fused_double_blocks": 0,
+        "requested": false
+      },
+      "fused_qkv_packing": {
+        "report": null,
+        "requested": false
+      },
+      "prompt_and_vae_encode_overlapped": false,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    },
+    "compile_bundle": {
+      "source_file": "stage3-nvfp4-compiled.json",
+      "wall_ms": [
+        116.42799200001264,
+        115.15759199994591,
+        115.96121499997025,
+        115.91732800002319,
+        115.2564369999709,
+        113.72702799997114,
+        115.47014199993555,
+        115.85528400007661,
+        115.57463500002996,
+        113.72053799993864,
+        115.70796399996652,
+        116.847200000052,
+        115.73067100005119,
+        113.82761999993818,
+        116.4727220000259,
+        113.80613400001494,
+        114.5044060000373,
+        113.73323299994809,
+        113.13076299995828,
+        113.41221199995744
+      ],
+      "wall_summary_ms": {
+        "mean": 115.01205579999123,
+        "median": 115.36328949995323,
+        "min": 113.13076299995828,
+        "p95": 116.4914459000272
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "torch-scaled-mm",
+      "nvfp4_gemm_backend": "torch-scaled-mm",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": true,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": false,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": false,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": true,
+        "fuse_qkv_before_quantization": false,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "torch-scaled-mm",
+        "output_type": "pil",
+        "overlap_preparation": false
+      },
+      "text_encoder_validation": {
+        "backend": "torchao-nvfp4",
+        "base_model_forward": true,
+        "embedding_parity": [
+          {
+            "cosine": 0.8097407817840576,
+            "max_abs": 16257.0703125,
+            "prompt": "from top angle",
+            "relative_l2": 0.5880861282348633
+          },
+          {
+            "cosine": 0.8055755496025085,
+            "max_abs": 16257.0703125,
+            "prompt": "on a bike",
+            "relative_l2": 0.593862771987915
+          },
+          {
+            "cosine": 0.8097468018531799,
+            "max_abs": 16257.0703125,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.5876901745796204
+          }
+        ],
+        "executed_decoder_layers": 27,
+        "lm_head_skipped": true,
+        "minimum_cosine": 0.8055755496025085,
+        "nvfp4_linear_count": 189,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": null,
+        "requested": false,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": {
+        "enabled": false,
+        "expected_nvfp4_gemms_per_step": 109,
+        "fallback": null,
+        "fused_double_blocks": 0,
+        "requested": false
+      },
+      "fused_qkv_packing": {
+        "report": null,
+        "requested": false
+      },
+      "prompt_and_vae_encode_overlapped": false,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    },
+    "direct_dispatch": {
+      "source_file": "stage4-direct-dispatch.log",
+      "wall_ms": [
+        107.32920999998896,
+        108.87658200005035,
+        111.78177600004346,
+        110.10210699998879,
+        111.46247400000675,
+        111.18170700001428,
+        110.33210799996596,
+        111.08065799999167,
+        108.22646799999802,
+        107.39538600000742,
+        106.85482500002763,
+        106.59492000002047,
+        107.58975499999224,
+        108.82730800000218,
+        108.28016699997534,
+        107.87165200002846,
+        108.09681500001034,
+        107.64673799997126,
+        111.57229499997356,
+        109.53867199998513
+      ],
+      "wall_summary_ms": {
+        "mean": 109.03208115000211,
+        "median": 108.55373749998876,
+        "min": 106.59492000002047,
+        "p95": 111.58276904997706
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "torch-scaled-mm",
+      "nvfp4_gemm_backend": "torch-scaled-mm",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": true,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": true,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": false,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": true,
+        "fuse_qkv_before_quantization": false,
+        "fuse_vae_qkv": true,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "torch-scaled-mm",
+        "output_type": "pil",
+        "overlap_preparation": false,
+        "use_taef2": true,
+        "vae_channels_last": true
+      },
+      "text_encoder_validation": {
+        "backend": "torchao-nvfp4",
+        "base_model_forward": true,
+        "embedding_parity": [
+          {
+            "cosine": 0.8097407817840576,
+            "max_abs": 16257.0703125,
+            "prompt": "from top angle",
+            "relative_l2": 0.5880861282348633
+          },
+          {
+            "cosine": 0.8055755496025085,
+            "max_abs": 16257.0703125,
+            "prompt": "on a bike",
+            "relative_l2": 0.593862771987915
+          },
+          {
+            "cosine": 0.8097468018531799,
+            "max_abs": 16257.0703125,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.5876901745796204
+          }
+        ],
+        "executed_decoder_layers": 27,
+        "lm_head_skipped": true,
+        "minimum_cosine": 0.8055755496025085,
+        "nvfp4_linear_count": 189,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": {
+          "candidates": 109,
+          "gemm_backend": "torch-scaled-mm",
+          "native_compile_probe": null,
+          "patched": 109,
+          "production_row_counts": {},
+          "selected_backend_counts": {
+            "torch-scaled-mm": 109
+          },
+          "shape_backend_choices": {},
+          "shape_kernel_variants": {},
+          "skipped": {},
+          "static_activation_scale_count": 0,
+          "validation": [
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "time_guidance_embed.timestep_embedder.linear_1",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                256,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            },
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "time_guidance_embed.timestep_embedder.linear_2",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                3072,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            },
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "double_stream_modulation_img.linear",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                3072,
+                18432,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            }
+          ]
+        },
+        "requested": true,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": {
+        "enabled": false,
+        "expected_nvfp4_gemms_per_step": 109,
+        "fallback": null,
+        "fused_double_blocks": 0,
+        "requested": false
+      },
+      "fused_qkv_packing": {
+        "report": null,
+        "requested": false
+      },
+      "prompt_and_vae_encode_overlapped": false,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    },
+    "qkv_pack": {
+      "source_file": "stage5-kernel-fusion-package.log",
+      "wall_ms": [
+        134.98234499996897,
+        135.41572799999813,
+        135.5214510000451,
+        135.35971900000732,
+        135.62816899997188,
+        135.22398999998586,
+        135.20081999996592,
+        135.45854500000587,
+        135.30416800000467,
+        135.5976830000145,
+        135.68903899999896,
+        135.87435099998402,
+        136.4822360000062,
+        137.37423399999216,
+        137.2447379999926,
+        136.9912379999505,
+        136.68975600000977,
+        136.0821430000101,
+        136.40851399998155,
+        136.9137519999981
+      ],
+      "wall_summary_ms": {
+        "mean": 135.9721309499946,
+        "median": 135.65860399998542,
+        "min": 134.98234499996897,
+        "p95": 137.25121279999257
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "torch-scaled-mm",
+      "nvfp4_gemm_backend": "torch-scaled-mm",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": true,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": true,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": true,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": true,
+        "fuse_qkv_before_quantization": true,
+        "fuse_vae_qkv": true,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "torch-scaled-mm",
+        "output_type": "pil",
+        "overlap_preparation": false,
+        "use_taef2": true,
+        "vae_channels_last": true
+      },
+      "text_encoder_validation": {
+        "backend": "torchao-nvfp4",
+        "base_model_forward": true,
+        "embedding_parity": [
+          {
+            "cosine": 0.8097407817840576,
+            "max_abs": 16257.0703125,
+            "prompt": "from top angle",
+            "relative_l2": 0.5880861282348633
+          },
+          {
+            "cosine": 0.8055755496025085,
+            "max_abs": 16257.0703125,
+            "prompt": "on a bike",
+            "relative_l2": 0.593862771987915
+          },
+          {
+            "cosine": 0.8097468018531799,
+            "max_abs": 16257.0703125,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.5876901745796204
+          }
+        ],
+        "executed_decoder_layers": 27,
+        "lm_head_skipped": true,
+        "minimum_cosine": 0.8055755496025085,
+        "nvfp4_linear_count": 189,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": {
+          "candidates": 89,
+          "gemm_backend": "torch-scaled-mm",
+          "native_compile_probe": null,
+          "patched": 89,
+          "production_row_counts": {},
+          "selected_backend_counts": {
+            "torch-scaled-mm": 89
+          },
+          "shape_backend_choices": {},
+          "shape_kernel_variants": {},
+          "skipped": {},
+          "static_activation_scale_count": 0,
+          "validation": [
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "time_guidance_embed.timestep_embedder.linear_1",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                256,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            },
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "time_guidance_embed.timestep_embedder.linear_2",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                3072,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            },
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "double_stream_modulation_img.linear",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                3072,
+                18432,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            }
+          ]
+        },
+        "requested": true,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": {
+        "enabled": true,
+        "expected_nvfp4_gemms_per_step": 89,
+        "fallback": null,
+        "fused_double_blocks": 5,
+        "inactive_bf16_fallback_projections": 30,
+        "nvfp4_linear_modules": 89,
+        "projection_validation": [
+          {
+            "bf16_cosine": 0.9914050102233887,
+            "bf16_relative_l2": 0.13108666241168976,
+            "block": 0,
+            "incremental_cosine": 0.9979395270347595,
+            "incremental_relative_l2": 0.06418441236019135,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9909549355506897,
+            "bf16_relative_l2": 0.13444092869758606,
+            "block": 0,
+            "incremental_cosine": 0.9986515045166016,
+            "incremental_relative_l2": 0.05194282904267311,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.990868330001831,
+            "bf16_relative_l2": 0.13504649698734283,
+            "block": 1,
+            "incremental_cosine": 0.9970871210098267,
+            "incremental_relative_l2": 0.07629965245723724,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9909267425537109,
+            "bf16_relative_l2": 0.13470596075057983,
+            "block": 1,
+            "incremental_cosine": 0.9976909160614014,
+            "incremental_relative_l2": 0.06793557107448578,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9909354448318481,
+            "bf16_relative_l2": 0.1346881091594696,
+            "block": 2,
+            "incremental_cosine": 0.9973654747009277,
+            "incremental_relative_l2": 0.0725732147693634,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9908880591392517,
+            "bf16_relative_l2": 0.13486167788505554,
+            "block": 2,
+            "incremental_cosine": 0.9968528747558594,
+            "incremental_relative_l2": 0.07931029796600342,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9910204410552979,
+            "bf16_relative_l2": 0.1340114176273346,
+            "block": 3,
+            "incremental_cosine": 0.997094988822937,
+            "incremental_relative_l2": 0.07621126621961594,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9910169839859009,
+            "bf16_relative_l2": 0.13388998806476593,
+            "block": 3,
+            "incremental_cosine": 0.9975402355194092,
+            "incremental_relative_l2": 0.07009556144475937,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9910005331039429,
+            "bf16_relative_l2": 0.13420909643173218,
+            "block": 4,
+            "incremental_cosine": 0.9973416328430176,
+            "incremental_relative_l2": 0.0729081928730011,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9910097122192383,
+            "bf16_relative_l2": 0.13404753804206848,
+            "block": 4,
+            "incremental_cosine": 0.9974066019058228,
+            "incremental_relative_l2": 0.07205890119075775,
+            "stream": "text"
+          }
+        ],
+        "requested": true
+      },
+      "fused_qkv_packing": {
+        "report": {
+          "fused_post_attention_blocks": 20,
+          "patched_double_blocks": 5,
+          "patched_single_blocks": 20,
+          "validation": {
+            "double": {
+              "max_abs": 0.03125,
+              "relative_l2": 0.002771004568785429
+            },
+            "single": {
+              "max_abs": 0.03125,
+              "post_attention_max_abs": 0.03125,
+              "post_attention_relative_l2": 0.002073918469250202,
+              "relative_l2": 0.002765934681519866
+            }
+          }
+        },
+        "requested": true
+      },
+      "prompt_and_vae_encode_overlapped": false,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    },
+    "overlap": {
+      "source_file": "stage6-kernel-fusion-overlap.log",
+      "wall_ms": [
+        134.4974560000196,
+        135.80780399996684,
+        141.67811699996946,
+        134.85400600001185,
+        135.83739300003117,
+        137.02381100000594,
+        135.9836150000433,
+        144.2580079999516,
+        134.13001499998245,
+        136.3399900000104,
+        135.89391499999692,
+        133.89907399999856,
+        134.19533399996908,
+        132.93106199995464,
+        134.36117999998487,
+        136.5145649999704,
+        132.99480499995298,
+        132.74317900004462,
+        132.49763300001405,
+        133.2554630000118
+      ],
+      "wall_summary_ms": {
+        "mean": 135.48482124999452,
+        "median": 134.67573100001573,
+        "min": 132.49763300001405,
+        "p95": 141.80711154996857
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "torch-scaled-mm",
+      "nvfp4_gemm_backend": "torch-scaled-mm",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": true,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": true,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": true,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": true,
+        "fuse_qkv_before_quantization": true,
+        "fuse_vae_qkv": true,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "torch-scaled-mm",
+        "output_type": "pil",
+        "overlap_preparation": true,
+        "use_taef2": true,
+        "vae_channels_last": true
+      },
+      "text_encoder_validation": {
+        "backend": "torchao-nvfp4",
+        "base_model_forward": true,
+        "embedding_parity": [
+          {
+            "cosine": 0.8097407817840576,
+            "max_abs": 16257.0703125,
+            "prompt": "from top angle",
+            "relative_l2": 0.5880861282348633
+          },
+          {
+            "cosine": 0.8055755496025085,
+            "max_abs": 16257.0703125,
+            "prompt": "on a bike",
+            "relative_l2": 0.593862771987915
+          },
+          {
+            "cosine": 0.8097468018531799,
+            "max_abs": 16257.0703125,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.5876901745796204
+          }
+        ],
+        "executed_decoder_layers": 27,
+        "lm_head_skipped": true,
+        "minimum_cosine": 0.8055755496025085,
+        "nvfp4_linear_count": 189,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": {
+          "candidates": 89,
+          "gemm_backend": "torch-scaled-mm",
+          "native_compile_probe": null,
+          "patched": 89,
+          "production_row_counts": {},
+          "selected_backend_counts": {
+            "torch-scaled-mm": 89
+          },
+          "shape_backend_choices": {},
+          "shape_kernel_variants": {},
+          "skipped": {},
+          "static_activation_scale_count": 0,
+          "validation": [
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "time_guidance_embed.timestep_embedder.linear_1",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                256,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            },
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "time_guidance_embed.timestep_embedder.linear_2",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                3072,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            },
+            {
+              "kernel_variants": [],
+              "max_abs": 0.0,
+              "module": "double_stream_modulation_img.linear",
+              "native_ms": null,
+              "native_speedup": null,
+              "selected_backend": "torch-scaled-mm",
+              "selected_kernel_variant": null,
+              "shape": [
+                128,
+                3072,
+                18432,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": null,
+              "torchao_samples_ms": []
+            }
+          ]
+        },
+        "requested": true,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": {
+        "enabled": true,
+        "expected_nvfp4_gemms_per_step": 89,
+        "fallback": null,
+        "fused_double_blocks": 5,
+        "inactive_bf16_fallback_projections": 30,
+        "nvfp4_linear_modules": 89,
+        "projection_validation": [
+          {
+            "bf16_cosine": 0.9914050102233887,
+            "bf16_relative_l2": 0.13108666241168976,
+            "block": 0,
+            "incremental_cosine": 0.9979395270347595,
+            "incremental_relative_l2": 0.06418441236019135,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9909549355506897,
+            "bf16_relative_l2": 0.13444092869758606,
+            "block": 0,
+            "incremental_cosine": 0.9986515045166016,
+            "incremental_relative_l2": 0.05194282904267311,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.990868330001831,
+            "bf16_relative_l2": 0.13504649698734283,
+            "block": 1,
+            "incremental_cosine": 0.9970871210098267,
+            "incremental_relative_l2": 0.07629965245723724,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9909267425537109,
+            "bf16_relative_l2": 0.13470596075057983,
+            "block": 1,
+            "incremental_cosine": 0.9976909160614014,
+            "incremental_relative_l2": 0.06793557107448578,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9909354448318481,
+            "bf16_relative_l2": 0.1346881091594696,
+            "block": 2,
+            "incremental_cosine": 0.9973654747009277,
+            "incremental_relative_l2": 0.0725732147693634,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9908880591392517,
+            "bf16_relative_l2": 0.13486167788505554,
+            "block": 2,
+            "incremental_cosine": 0.9968528747558594,
+            "incremental_relative_l2": 0.07931029796600342,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9910204410552979,
+            "bf16_relative_l2": 0.1340114176273346,
+            "block": 3,
+            "incremental_cosine": 0.997094988822937,
+            "incremental_relative_l2": 0.07621126621961594,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9910169839859009,
+            "bf16_relative_l2": 0.13388998806476593,
+            "block": 3,
+            "incremental_cosine": 0.9975402355194092,
+            "incremental_relative_l2": 0.07009556144475937,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9910005331039429,
+            "bf16_relative_l2": 0.13420909643173218,
+            "block": 4,
+            "incremental_cosine": 0.9973416328430176,
+            "incremental_relative_l2": 0.0729081928730011,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9910097122192383,
+            "bf16_relative_l2": 0.13404753804206848,
+            "block": 4,
+            "incremental_cosine": 0.9974066019058228,
+            "incremental_relative_l2": 0.07205890119075775,
+            "stream": "text"
+          }
+        ],
+        "requested": true
+      },
+      "fused_qkv_packing": {
+        "report": {
+          "fused_post_attention_blocks": 20,
+          "patched_double_blocks": 5,
+          "patched_single_blocks": 20,
+          "validation": {
+            "double": {
+              "max_abs": 0.03125,
+              "relative_l2": 0.002771004568785429
+            },
+            "single": {
+              "max_abs": 0.03125,
+              "post_attention_max_abs": 0.03125,
+              "post_attention_relative_l2": 0.002073918469250202,
+              "relative_l2": 0.002765934681519866
+            }
+          }
+        },
+        "requested": true
+      },
+      "prompt_and_vae_encode_overlapped": true,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    },
+    "cutlass_final": {
+      "source_file": "stage7-cutlass-final.json",
+      "wall_ms": [
+        109.5008270000335,
+        108.79938199997241,
+        108.30192700001362,
+        109.45656699999518,
+        109.92582299996911,
+        107.96980099996745,
+        106.65902699997787,
+        106.98888999996825,
+        106.36518199999045,
+        104.69222899996566,
+        104.66284900002165,
+        104.75015899999107,
+        105.00074300000506,
+        105.36208099995292,
+        104.71616199998834,
+        105.27463100004297,
+        107.46006899995564,
+        104.77605400001266,
+        104.66530200000079,
+        104.41447700003437
+      ],
+      "wall_summary_ms": {
+        "mean": 106.48710909999295,
+        "median": 105.86363149997169,
+        "min": 104.41447700003437,
+        "p95": 109.52207680003028
+      },
+      "resolution": [
+        576,
+        384
+      ],
+      "num_inference_steps": 4,
+      "unique_prompt_count": 20,
+      "output_type": "pil",
+      "attention_backend": "native",
+      "requested_nvfp4_gemm_backend": "cutlass-sm120",
+      "nvfp4_gemm_backend": "cutlass-sm120",
+      "effective_optimization_config": {
+        "allow_approximate_attention": false,
+        "attention_backend_request": "native",
+        "cache_steps_computation_policy": "dynamic",
+        "cache_steps_mask": "1111",
+        "compile_text_encoder": true,
+        "enable_cache": false,
+        "enable_denoiser_step_reuse": false,
+        "enable_direct_nvfp4_dispatch": true,
+        "enable_full_denoise_compile": false,
+        "enable_fused_qkv_packing": true,
+        "enable_internal_profiler_validation": false,
+        "enable_klein_cuda_ops": false,
+        "enable_static_transformer_activation_scales": false,
+        "enable_torch_compile": true,
+        "fuse_qkv_before_quantization": true,
+        "fuse_vae_qkv": true,
+        "nsight_capture": false,
+        "nvfp4_gemm_backend": "cutlass-sm120",
+        "output_type": "pil",
+        "overlap_preparation": true,
+        "use_taef2": true,
+        "vae_channels_last": true
+      },
+      "text_encoder_validation": {
+        "backend": "torchao-nvfp4",
+        "base_model_forward": true,
+        "embedding_parity": [
+          {
+            "cosine": 0.8097407817840576,
+            "max_abs": 16257.0703125,
+            "prompt": "from top angle",
+            "relative_l2": 0.5880861282348633
+          },
+          {
+            "cosine": 0.8055755496025085,
+            "max_abs": 16257.0703125,
+            "prompt": "on a bike",
+            "relative_l2": 0.593862771987915
+          },
+          {
+            "cosine": 0.8097468018531799,
+            "max_abs": 16257.0703125,
+            "prompt": "on a mountain road",
+            "relative_l2": 0.5876901745796204
+          }
+        ],
+        "executed_decoder_layers": 27,
+        "lm_head_skipped": true,
+        "minimum_cosine": 0.8055755496025085,
+        "nvfp4_linear_count": 189,
+        "original_decoder_layers": 36
+      },
+      "direct_nvfp4_dispatch": {
+        "report": {
+          "candidates": 89,
+          "gemm_backend": "cutlass-sm120",
+          "native_compile_probe": {
+            "accepted": true,
+            "error": null,
+            "max_abs": 0.00390625,
+            "shape": [
+              1,
+              256,
+              3072,
+              false
+            ]
+          },
+          "patched": 89,
+          "production_row_counts": {
+            "1": 6,
+            "512": 21,
+            "1728": 22,
+            "2240": 40
+          },
+          "selected_backend_counts": {
+            "cutlass-sm120": 89
+          },
+          "shape_backend_choices": {
+            "(1, 256, 3072, False)": "cutlass-sm120",
+            "(1, 3072, 18432, False)": "cutlass-sm120",
+            "(1, 3072, 3072, False)": "cutlass-sm120",
+            "(1, 3072, 6144, False)": "cutlass-sm120",
+            "(1, 3072, 9216, False)": "cutlass-sm120",
+            "(1728, 128, 3072, False)": "cutlass-sm120",
+            "(1728, 3072, 128, False)": "cutlass-sm120",
+            "(1728, 3072, 18432, False)": "cutlass-sm120",
+            "(1728, 3072, 3072, False)": "cutlass-sm120",
+            "(1728, 3072, 9216, False)": "cutlass-sm120",
+            "(1728, 9216, 3072, False)": "cutlass-sm120",
+            "(2240, 12288, 3072, False)": "cutlass-sm120",
+            "(2240, 3072, 27648, False)": "cutlass-sm120",
+            "(512, 3072, 18432, False)": "cutlass-sm120",
+            "(512, 3072, 3072, False)": "cutlass-sm120",
+            "(512, 3072, 9216, False)": "cutlass-sm120",
+            "(512, 7680, 3072, False)": "cutlass-sm120",
+            "(512, 9216, 3072, False)": "cutlass-sm120"
+          },
+          "shape_kernel_variants": {
+            "(1, 256, 3072, False)": {
+              "tile": "128x32x128",
+              "variant": 5
+            },
+            "(1, 3072, 18432, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(1, 3072, 3072, False)": {
+              "tile": "128x32x256",
+              "variant": 4
+            },
+            "(1, 3072, 6144, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(1, 3072, 9216, False)": {
+              "tile": "128x128x256",
+              "variant": 0
+            },
+            "(1728, 128, 3072, False)": {
+              "tile": "128x32x128",
+              "variant": 5
+            },
+            "(1728, 3072, 128, False)": {
+              "tile": "128x32x256",
+              "variant": 4
+            },
+            "(1728, 3072, 18432, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(1728, 3072, 3072, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(1728, 3072, 9216, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(1728, 9216, 3072, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(2240, 12288, 3072, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(2240, 3072, 27648, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(512, 3072, 18432, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(512, 3072, 3072, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            },
+            "(512, 3072, 9216, False)": {
+              "tile": "128x64x256",
+              "variant": 2
+            },
+            "(512, 7680, 3072, False)": {
+              "tile": "128x64x128",
+              "variant": 3
+            },
+            "(512, 9216, 3072, False)": {
+              "tile": "128x128x128",
+              "variant": 1
+            }
+          },
+          "skipped": {},
+          "static_activation_scale_count": 0,
+          "validation": [
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.00390625,
+                  "ms": 0.07091040015220643,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07705439925193787,
+                    0.0717087984085083,
+                    0.07091040015220643,
+                    0.06947360038757325,
+                    0.06995199918746949
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.00390625,
+                  "ms": 0.06893600225448608,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0706496000289917,
+                    0.06908479928970337,
+                    0.06893600225448608,
+                    0.06855840086936951,
+                    0.0686847984790802
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.00390625,
+                  "ms": 0.06944800019264222,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06955199837684631,
+                    0.06999679803848266,
+                    0.06848319768905639,
+                    0.06893919706344605,
+                    0.06944800019264222
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.00390625,
+                  "ms": 0.06870560050010681,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06889439821243286,
+                    0.06831039786338806,
+                    0.06900799870491028,
+                    0.06851999759674073,
+                    0.06870560050010681
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.00390625,
+                  "ms": 0.06899679899215698,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06931040287017823,
+                    0.06871359944343566,
+                    0.06899679899215698,
+                    0.0693455994129181,
+                    0.06845120191574097
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.00390625,
+                  "ms": 0.06853280067443848,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06879040002822875,
+                    0.06896960139274597,
+                    0.06853280067443848,
+                    0.068094402551651,
+                    0.06838240027427674
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.00390625,
+              "module": "time_guidance_embed.timestep_embedder.linear_1",
+              "native_ms": 0.06853280067443848,
+              "native_speedup": 1.5077861201736387,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 5,
+              "shape": [
+                1,
+                256,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.10333280563354492,
+              "torchao_samples_ms": [
+                0.1103503942489624,
+                0.10333280563354492,
+                0.10717920064926148,
+                0.10221600532531738,
+                0.10254080295562744
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.015625,
+                  "ms": 0.0707584023475647,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07355200052261353,
+                    0.07142239809036255,
+                    0.0707584023475647,
+                    0.07022560238838196,
+                    0.06994879841804505
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.015625,
+                  "ms": 0.0707264006137848,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07176640033721923,
+                    0.0703823983669281,
+                    0.06986079812049865,
+                    0.07172639966011048,
+                    0.0707264006137848
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.015625,
+                  "ms": 0.0715936005115509,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07098399996757507,
+                    0.07058719992637634,
+                    0.07176480293273926,
+                    0.0715936005115509,
+                    0.07257760167121888
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.015625,
+                  "ms": 0.07230880260467529,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07352960109710693,
+                    0.07276800274848938,
+                    0.07230880260467529,
+                    0.07029280066490173,
+                    0.06924319863319398
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.015625,
+                  "ms": 0.07059839963912964,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07004160284996033,
+                    0.07063360214233398,
+                    0.07011520266532897,
+                    0.07059839963912964,
+                    0.07197279930114746
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.015625,
+                  "ms": 0.07290400266647339,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07285760045051574,
+                    0.07280160188674926,
+                    0.07308639883995056,
+                    0.07321760058403015,
+                    0.07290400266647339
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.015625,
+              "module": "time_guidance_embed.timestep_embedder.linear_2",
+              "native_ms": 0.07059839963912964,
+              "native_speedup": 1.4790589614744327,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 4,
+              "shape": [
+                1,
+                3072,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.10441919565200805,
+              "torchao_samples_ms": [
+                0.10936160087585449,
+                0.10826400518417359,
+                0.10441919565200805,
+                0.10188000202178955,
+                0.10201120376586914
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07419840097427369,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0752623975276947,
+                    0.0733407974243164,
+                    0.07419840097427369,
+                    0.0737392008304596,
+                    0.07468000054359436
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07389119863510132,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07357439994812012,
+                    0.07439519762992859,
+                    0.07414079904556274,
+                    0.07340959906578064,
+                    0.07389119863510132
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07842879891395568,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07572320103645325,
+                    0.07866880297660828,
+                    0.07842879891395568,
+                    0.07871999740600585,
+                    0.07832000255584717
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08476799726486206,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08135679960250855,
+                    0.08477280139923096,
+                    0.08514559864997864,
+                    0.08468639850616455,
+                    0.08476799726486206
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.13375359773635864,
+                  "parity": true,
+                  "samples_ms": [
+                    0.13024799823760985,
+                    0.1338368058204651,
+                    0.13380000591278077,
+                    0.13375359773635864,
+                    0.13355679512023927
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.14746240377426148,
+                  "parity": true,
+                  "samples_ms": [
+                    0.14381760358810425,
+                    0.14782079458236694,
+                    0.14734400510787965,
+                    0.14746240377426148,
+                    0.14778879880905152
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.03125,
+              "module": "double_stream_modulation_img.linear",
+              "native_ms": 0.07389119863510132,
+              "native_speedup": 1.4292148850929176,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                1,
+                3072,
+                18432,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.10560640096664428,
+              "torchao_samples_ms": [
+                0.10577919483184814,
+                0.10679039955139161,
+                0.10560640096664428,
+                0.10551520586013793,
+                0.10521919727325439
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07522879838943482,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07587839961051941,
+                    0.07584480047225953,
+                    0.07522879838943482,
+                    0.07420799732208253,
+                    0.07416800260543824
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.0753920018672943,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07516160011291503,
+                    0.07791200280189514,
+                    0.0753920018672943,
+                    0.07459520101547241,
+                    0.07569119930267335
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07525920271873474,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07541760206222534,
+                    0.07566879987716675,
+                    0.07389119863510132,
+                    0.07525920271873474,
+                    0.07499679923057556
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07592160105705262,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07526400089263915,
+                    0.0761135995388031,
+                    0.08199679851531982,
+                    0.07518720030784606,
+                    0.07592160105705262
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07746239900588989,
+                  "parity": true,
+                  "samples_ms": [
+                    0.075108802318573,
+                    0.07759039998054504,
+                    0.07726560235023498,
+                    0.07794880270957946,
+                    0.07746239900588989
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08270559906959533,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07941120266914367,
+                    0.08296480178833007,
+                    0.08306559920310974,
+                    0.08270559906959533,
+                    0.08268479704856872
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "single_stream_modulation.linear",
+              "native_ms": 0.07522879838943482,
+              "native_speedup": 1.4586116261576265,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 0,
+              "shape": [
+                1,
+                3072,
+                9216,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.10972959995269775,
+              "torchao_samples_ms": [
+                0.10972959995269775,
+                0.1100816011428833,
+                0.10982880592346192,
+                0.10919359922409058,
+                0.1069599986076355
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08218079805374146,
+                  "parity": true,
+                  "samples_ms": [
+                    0.09000959992408752,
+                    0.08185439705848693,
+                    0.08346080183982849,
+                    0.08075519800186157,
+                    0.08218079805374146
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08168799877166748,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08168799877166748,
+                    0.08229600191116333,
+                    0.08600800037384033,
+                    0.08063039779663086,
+                    0.07904639840126038
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08229759931564332,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0793071985244751,
+                    0.08229759931564332,
+                    0.09013280272483826,
+                    0.08501920104026794,
+                    0.08066880106925964
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08232640027999878,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08232640027999878,
+                    0.08050559759140015,
+                    0.08392000198364258,
+                    0.07989919781684876,
+                    0.08316159844398499
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08007199764251709,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08538240194320679,
+                    0.08028799891471863,
+                    0.07680960297584534,
+                    0.07769119739532471,
+                    0.08007199764251709
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07912160158157348,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08182240128517151,
+                    0.07882080078125,
+                    0.07862399816513062,
+                    0.08085600137710572,
+                    0.07912160158157348
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "x_embedder",
+              "native_ms": 0.07912160158157348,
+              "native_speedup": 1.6891670148304987,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 5,
+              "shape": [
+                1728,
+                128,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.13364959955215455,
+              "torchao_samples_ms": [
+                0.13364959955215455,
+                0.27387518882751466,
+                0.1195904016494751,
+                0.11362080574035645,
+                0.20586559772491456
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08363040089607239,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08622080087661743,
+                    0.08068159818649293,
+                    0.0854319989681244,
+                    0.08363040089607239,
+                    0.08352320194244385
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08361600041389465,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08535040020942689,
+                    0.08373119831085205,
+                    0.08098880052566529,
+                    0.08240000009536744,
+                    0.08361600041389465
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08579199910163879,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08253440260887146,
+                    0.08985279798507691,
+                    0.08356800079345703,
+                    0.08708000183105469,
+                    0.08579199910163879
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08196960091590881,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0839680016040802,
+                    0.08196960091590881,
+                    0.08732320070266723,
+                    0.08105760216712951,
+                    0.07987679839134217
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08266239762306213,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07992320060729981,
+                    0.08409919738769531,
+                    0.08543840050697327,
+                    0.08224480152130127,
+                    0.08266239762306213
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08263360261917115,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08427519798278808,
+                    0.08165280222892761,
+                    0.08263360261917115,
+                    0.0842848002910614,
+                    0.08259519934654236
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.03125,
+              "module": "context_embedder",
+              "native_ms": 0.08196960091590881,
+              "native_speedup": 1.4063165233649237,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 3,
+              "shape": [
+                512,
+                7680,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.11527520418167114,
+              "torchao_samples_ms": [
+                0.11704319715499878,
+                0.11674720048904419,
+                0.11359360218048095,
+                0.11358400583267211,
+                0.11527520418167114
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08094559907913208,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08094559907913208,
+                    0.08058239817619324,
+                    0.08262400031089782,
+                    0.0838864028453827,
+                    0.08089920282363891
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07924320101737976,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07905120253562928,
+                    0.08099039793014526,
+                    0.0787999987602234,
+                    0.07924320101737976,
+                    0.08316640257835388
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08046079874038696,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07910400032997131,
+                    0.07924320101737976,
+                    0.08046079874038696,
+                    0.08234080076217651,
+                    0.08278560042381286
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08341119885444641,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08350880146026611,
+                    0.07995039820671082,
+                    0.08107680082321167,
+                    0.08341119885444641,
+                    0.08362079858779907
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.089683198928833,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0869376003742218,
+                    0.09137600064277648,
+                    0.08966079950332642,
+                    0.089683198928833,
+                    0.09045119881629944
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08945919871330262,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08842399716377258,
+                    0.08989920020103455,
+                    0.09009919762611389,
+                    0.08909119963645935,
+                    0.08945919871330262
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "transformer_blocks.0.attn.to_out.0",
+              "native_ms": 0.07924320101737976,
+              "native_speedup": 1.4834331881412608,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                1728,
+                3072,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.11755199432373047,
+              "torchao_samples_ms": [
+                0.122433602809906,
+                0.11647520065307618,
+                0.11912959814071655,
+                0.11755199432373047,
+                0.11251519918441773
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.0825872004032135,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0837007999420166,
+                    0.0825872004032135,
+                    0.08205440044403076,
+                    0.0813808023929596,
+                    0.08265920281410218
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08087520003318786,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08296639919281006,
+                    0.08390880227088929,
+                    0.08039360046386719,
+                    0.08087520003318786,
+                    0.07845119833946228
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.0825119972229004,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08058400154113769,
+                    0.0825119972229004,
+                    0.08422880172729492,
+                    0.08310880064964295,
+                    0.08155360221862792
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08170719742774964,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08401920199394226,
+                    0.08104640245437622,
+                    0.08232799768447877,
+                    0.08160799741744995,
+                    0.08170719742774964
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08310239911079406,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08033440113067628,
+                    0.08488640189170837,
+                    0.08140959739685058,
+                    0.08310239911079406,
+                    0.08346239924430847
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08227519989013672,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08880640268325805,
+                    0.08774560093879699,
+                    0.08227519989013672,
+                    0.08154399991035462,
+                    0.07920160293579101
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "transformer_blocks.0.attn.to_add_out",
+              "native_ms": 0.08087520003318786,
+              "native_speedup": 1.4301541786861394,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                512,
+                3072,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.11566400527954102,
+              "torchao_samples_ms": [
+                0.1236799955368042,
+                0.11566400527954102,
+                0.11376960277557373,
+                0.11807199716567993,
+                0.11186879873275757
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.11785600185394288,
+                  "parity": true,
+                  "samples_ms": [
+                    0.11509759426116943,
+                    0.11797759532928467,
+                    0.11802400350570678,
+                    0.11785600185394288,
+                    0.11746879816055297
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.11254559755325318,
+                  "parity": true,
+                  "samples_ms": [
+                    0.11007839441299438,
+                    0.11285920143127441,
+                    0.11236319541931153,
+                    0.11254559755325318,
+                    0.1130784034729004
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.1335919976234436,
+                  "parity": true,
+                  "samples_ms": [
+                    0.13088799715042115,
+                    0.13400319814682007,
+                    0.13352479934692382,
+                    0.13404799699783326,
+                    0.1335919976234436
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.13568960428237914,
+                  "parity": true,
+                  "samples_ms": [
+                    0.13312000036239624,
+                    0.13568960428237914,
+                    0.13587199449539183,
+                    0.1353503942489624,
+                    0.13586080074310303
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.19811999797821045,
+                  "parity": true,
+                  "samples_ms": [
+                    0.19477759599685668,
+                    0.19811999797821045,
+                    0.1981376051902771,
+                    0.1980239987373352,
+                    0.1989791989326477
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.19923360347747804,
+                  "parity": true,
+                  "samples_ms": [
+                    0.19606080055236816,
+                    0.19933760166168213,
+                    0.19891040325164794,
+                    0.1995344042778015,
+                    0.19923360347747804
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.125,
+              "module": "transformer_blocks.0.attn.to_qkv",
+              "native_ms": 0.11254559755325318,
+              "native_speedup": 1.2212650152118274,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                1728,
+                3072,
+                9216,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.13744800090789794,
+              "torchao_samples_ms": [
+                0.13296639919281006,
+                0.1374959945678711,
+                0.13744800090789794,
+                0.13746399879455568,
+                0.13735519647598265
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08036640286445618,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08058879971504211,
+                    0.08223360180854797,
+                    0.08025919795036315,
+                    0.08036640286445618,
+                    0.08017600178718567
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07950720191001892,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07795040011405945,
+                    0.07875679731369019,
+                    0.07950720191001892,
+                    0.08028960227966309,
+                    0.08124160170555114
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07883359789848328,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0779263973236084,
+                    0.07850880026817322,
+                    0.08014879822731018,
+                    0.07904160022735596,
+                    0.07883359789848328
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07956159710884095,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0781823992729187,
+                    0.07965760231018067,
+                    0.08013759851455689,
+                    0.07956159710884095,
+                    0.0791263997554779
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07949439883232116,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07828320264816284,
+                    0.07980639934539795,
+                    0.08072320222854615,
+                    0.07922880053520202,
+                    0.07949439883232116
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07903199791908264,
+                  "parity": true,
+                  "samples_ms": [
+                    0.0778223991394043,
+                    0.07902399897575378,
+                    0.0796992003917694,
+                    0.08006560206413268,
+                    0.07903199791908264
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "transformer_blocks.0.attn.to_added_qkv",
+              "native_ms": 0.07883359789848328,
+              "native_speedup": 1.437965571515013,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 2,
+              "shape": [
+                512,
+                3072,
+                9216,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.11335999965667724,
+              "torchao_samples_ms": [
+                0.11571199893951416,
+                0.11340800523757935,
+                0.11266239881515502,
+                0.11335999965667724,
+                0.11290559768676758
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.19356319904327393,
+                  "parity": true,
+                  "samples_ms": [
+                    0.1906335949897766,
+                    0.19356319904327393,
+                    0.19377119541168214,
+                    0.1933791995048523,
+                    0.19418400526046753
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.1726863980293274,
+                  "parity": true,
+                  "samples_ms": [
+                    0.16682560443878175,
+                    0.17150239944458007,
+                    0.1726863980293274,
+                    0.17311999797821045,
+                    0.17281440496444703
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.2182015895843506,
+                  "parity": true,
+                  "samples_ms": [
+                    0.21495358943939208,
+                    0.21866400241851808,
+                    0.21809759140014648,
+                    0.2183232069015503,
+                    0.2182015895843506
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.21920158863067626,
+                  "parity": true,
+                  "samples_ms": [
+                    0.21546559333801268,
+                    0.21961278915405275,
+                    0.21920158863067626,
+                    0.21944160461425782,
+                    0.21871840953826904
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.3352432012557983,
+                  "parity": true,
+                  "samples_ms": [
+                    0.33163840770721437,
+                    0.3353919982910156,
+                    0.3350127935409546,
+                    0.3352432012557983,
+                    0.335313606262207
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.3371567964553833,
+                  "parity": true,
+                  "samples_ms": [
+                    0.33358240127563477,
+                    0.3371567964553833,
+                    0.33679521083831787,
+                    0.3375920057296753,
+                    0.3375375986099243
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "transformer_blocks.0.ff.linear_in",
+              "native_ms": 0.1726863980293274,
+              "native_speedup": 1.5317106844995352,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                1728,
+                3072,
+                18432,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.26450560092926023,
+              "torchao_samples_ms": [
+                0.26092960834503176,
+                0.26436800956726075,
+                0.2647023916244507,
+                0.2656752109527588,
+                0.26450560092926023
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.12456799745559692,
+                  "parity": true,
+                  "samples_ms": [
+                    0.12206079959869384,
+                    0.12421760559082032,
+                    0.12476480007171631,
+                    0.1261136054992676,
+                    0.12456799745559692
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.11623200178146362,
+                  "parity": true,
+                  "samples_ms": [
+                    0.11381759643554687,
+                    0.11634399890899658,
+                    0.11633119583129883,
+                    0.11609120368957519,
+                    0.11623200178146362
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.14135680198669434,
+                  "parity": true,
+                  "samples_ms": [
+                    0.13957120180130006,
+                    0.14128960371017457,
+                    0.14169600009918212,
+                    0.14177600145339966,
+                    0.14135680198669434
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.14143520593643188,
+                  "parity": true,
+                  "samples_ms": [
+                    0.13931519985198976,
+                    0.14143520593643188,
+                    0.1414528012275696,
+                    0.14143999814987182,
+                    0.14130719900131225
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.2001744031906128,
+                  "parity": true,
+                  "samples_ms": [
+                    0.19754400253295898,
+                    0.20096321105957032,
+                    0.20015521049499513,
+                    0.2001744031906128,
+                    0.2002336025238037
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.19935040473937987,
+                  "parity": true,
+                  "samples_ms": [
+                    0.19667520523071289,
+                    0.20006721019744872,
+                    0.19917600154876708,
+                    0.19939199686050416,
+                    0.19935040473937987
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.125,
+              "module": "transformer_blocks.0.ff.linear_out",
+              "native_ms": 0.11623200178146362,
+              "native_speedup": 1.1375317979124018,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                1728,
+                9216,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.1322175979614258,
+              "torchao_samples_ms": [
+                0.1289728045463562,
+                0.1324512004852295,
+                0.1322175979614258,
+                0.13253120183944703,
+                0.13163360357284545
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08131999969482422,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07976959943771363,
+                    0.08177120089530945,
+                    0.08099679946899414,
+                    0.08305439949035645,
+                    0.08131999969482422
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07962239980697632,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07910400032997131,
+                    0.08023359775543212,
+                    0.07955840229988098,
+                    0.07962239980697632,
+                    0.08005920052528381
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08453919887542724,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08238080143928528,
+                    0.0849568009376526,
+                    0.0844223976135254,
+                    0.08453919887542724,
+                    0.08553439974784852
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.08430879712104797,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08130559921264649,
+                    0.08430879712104797,
+                    0.08405759930610657,
+                    0.09226080179214477,
+                    0.08580639958381653
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.12438080310821534,
+                  "parity": true,
+                  "samples_ms": [
+                    0.12103519439697266,
+                    0.12439359426498413,
+                    0.12429920434951783,
+                    0.12453279495239258,
+                    0.12438080310821534
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.12402559518814087,
+                  "parity": true,
+                  "samples_ms": [
+                    0.12098560333251954,
+                    0.12402559518814087,
+                    0.12448960542678833,
+                    0.12413760423660278,
+                    0.12392480373382568
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.03125,
+              "module": "transformer_blocks.0.ff_context.linear_in",
+              "native_ms": 0.07962239980697632,
+              "native_speedup": 1.421750712771314,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                512,
+                3072,
+                18432,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.11320320367813111,
+              "torchao_samples_ms": [
+                0.1161728024482727,
+                0.11404960155487061,
+                0.1124608039855957,
+                0.11320320367813111,
+                0.11191840171813965
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08071839809417725,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08166400194168091,
+                    0.08036640286445618,
+                    0.08071839809417725,
+                    0.08093280196189881,
+                    0.07983999848365783
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.0788703978061676,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07874559760093688,
+                    0.0780623972415924,
+                    0.08000959753990174,
+                    0.0788703978061676,
+                    0.07967200279235839
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07989919781684876,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07930880188941955,
+                    0.08121119737625122,
+                    0.07989919781684876,
+                    0.0793615996837616,
+                    0.08034080266952515
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08155519962310791,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07987040281295776,
+                    0.08183040022850037,
+                    0.08190400004386902,
+                    0.08135520219802857,
+                    0.08155519962310791
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08799039721488952,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08483840227127075,
+                    0.0876911997795105,
+                    0.08841440081596375,
+                    0.0883296012878418,
+                    0.08799039721488952
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.08820000290870667,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08514559864997864,
+                    0.08820000290870667,
+                    0.08794400095939636,
+                    0.08831359744071961,
+                    0.0882095992565155
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "transformer_blocks.0.ff_context.linear_out",
+              "native_ms": 0.0788703978061676,
+              "native_speedup": 1.4387958154077571,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                512,
+                9216,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.11347839832305909,
+              "torchao_samples_ms": [
+                0.11387039422988891,
+                0.11313920021057129,
+                0.11347839832305909,
+                0.11462880373001098,
+                0.11283199787139893
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.35138399600982667,
+                  "parity": true,
+                  "samples_ms": [
+                    0.3481616020202637,
+                    0.3517263889312744,
+                    0.35138399600982667,
+                    0.35141758918762206,
+                    0.35089280605316164
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.33708479404449465,
+                  "parity": true,
+                  "samples_ms": [
+                    0.3343008041381836,
+                    0.33777120113372805,
+                    0.3369951963424683,
+                    0.3375727891921997,
+                    0.33708479404449465
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.406712007522583,
+                  "parity": true,
+                  "samples_ms": [
+                    0.40413599014282225,
+                    0.4072735786437988,
+                    0.4069727897644043,
+                    0.406712007522583,
+                    0.4064976215362549
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.41013760566711427,
+                  "parity": true,
+                  "samples_ms": [
+                    0.4078239917755127,
+                    0.410643196105957,
+                    0.41055998802185056,
+                    0.41013760566711427,
+                    0.4100192070007324
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.630406379699707,
+                  "parity": true,
+                  "samples_ms": [
+                    0.6270095825195312,
+                    0.630406379699707,
+                    0.6304224014282227,
+                    0.6302320003509522,
+                    0.6307631969451905
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.6382976055145264,
+                  "parity": true,
+                  "samples_ms": [
+                    0.635916805267334,
+                    0.6382976055145264,
+                    0.6386064052581787,
+                    0.6384560108184815,
+                    0.6380159854888916
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "single_transformer_blocks.0.attn.to_qkv_mlp_proj",
+              "native_ms": 0.33708479404449465,
+              "native_speedup": 1.5939823576438596,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                2240,
+                3072,
+                27648,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.5373072147369384,
+              "torchao_samples_ms": [
+                0.5373072147369384,
+                0.5534800052642822,
+                0.5427696228027343,
+                0.5267920017242431,
+                0.5257023811340332
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.24085919857025145,
+                  "parity": true,
+                  "samples_ms": [
+                    0.24085919857025145,
+                    0.24222240447998047,
+                    0.24081599712371826,
+                    0.24152159690856934,
+                    0.24016480445861815
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.22999839782714843,
+                  "parity": true,
+                  "samples_ms": [
+                    0.22902560234069824,
+                    0.22992000579833985,
+                    0.2302623987197876,
+                    0.22999839782714843,
+                    0.23031361103057862
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.25021440982818605,
+                  "parity": true,
+                  "samples_ms": [
+                    0.25007679462432864,
+                    0.2508320093154907,
+                    0.2506063938140869,
+                    0.25021440982818605,
+                    0.25010879039764405
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.25543999671936035,
+                  "parity": true,
+                  "samples_ms": [
+                    0.25473599433898925,
+                    0.2555599927902222,
+                    0.25559680461883544,
+                    0.25543200969696045,
+                    0.25543999671936035
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.35301918983459474,
+                  "parity": true,
+                  "samples_ms": [
+                    0.35247681140899656,
+                    0.35291519165039065,
+                    0.35363359451293946,
+                    0.35301918983459474,
+                    0.35313599109649657
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.125,
+                  "ms": 0.3592832088470459,
+                  "parity": true,
+                  "samples_ms": [
+                    0.35723841190338135,
+                    0.3599503993988037,
+                    0.3592832088470459,
+                    0.3594144105911255,
+                    0.35916159152984617
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.125,
+              "module": "single_transformer_blocks.0.attn.to_out",
+              "native_ms": 0.22999839782714843,
+              "native_speedup": 1.147646294659221,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                2240,
+                12288,
+                3072,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.2639568090438843,
+              "torchao_samples_ms": [
+                0.2639568090438843,
+                0.2646703958511353,
+                0.26353440284729,
+                0.263155198097229,
+                0.26407198905944823
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.06907359957695007,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07037760019302368,
+                    0.0704096019268036,
+                    0.06839039921760559,
+                    0.06907359957695007,
+                    0.0683568000793457
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.0687936007976532,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06943680047988891,
+                    0.0687936007976532,
+                    0.06853920221328735,
+                    0.06836000084877014,
+                    0.069268798828125
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.06881759762763977,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06947839856147767,
+                    0.06883999705314636,
+                    0.06835039854049682,
+                    0.06881759762763977,
+                    0.06851199865341187
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.06889600157737732,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06881120204925537,
+                    0.06889600157737732,
+                    0.0690608024597168,
+                    0.068995201587677,
+                    0.06881920099258423
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.07048479914665222,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06896640062332153,
+                    0.07053599953651428,
+                    0.07656639814376831,
+                    0.07048479914665222,
+                    0.06922079920768738
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.0625,
+                  "ms": 0.0694383978843689,
+                  "parity": true,
+                  "samples_ms": [
+                    0.06804159879684449,
+                    0.06992959976196289,
+                    0.06943519711494446,
+                    0.0694383978843689,
+                    0.06948959827423096
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.0625,
+              "module": "norm_out.linear",
+              "native_ms": 0.0687936007976532,
+              "native_speedup": 1.4564843452639487,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 1,
+              "shape": [
+                1,
+                3072,
+                6144,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.10019680261611938,
+              "torchao_samples_ms": [
+                0.10188640356063842,
+                0.10027999877929687,
+                0.09952319860458374,
+                0.09914559721946717,
+                0.10019680261611938
+              ]
+            },
+            {
+              "kernel_variants": [
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07286720275878907,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07403039932250977,
+                    0.07352480292320251,
+                    0.07269600033760071,
+                    0.07286720275878907,
+                    0.07199519872665405
+                  ],
+                  "tile": "128x128x256",
+                  "variant": 0
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07219039797782897,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07213119864463806,
+                    0.07284319996833802,
+                    0.07219039797782897,
+                    0.07271040081977845,
+                    0.07217919826507568
+                  ],
+                  "tile": "128x128x128",
+                  "variant": 1
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07251359820365906,
+                  "parity": true,
+                  "samples_ms": [
+                    0.08196799755096436,
+                    0.07251359820365906,
+                    0.07174879908561707,
+                    0.072707200050354,
+                    0.07188799977302551
+                  ],
+                  "tile": "128x64x256",
+                  "variant": 2
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07201759815216065,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07185119986534119,
+                    0.0725600004196167,
+                    0.07195039987564086,
+                    0.07275519967079162,
+                    0.07201759815216065
+                  ],
+                  "tile": "128x64x128",
+                  "variant": 3
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07200639843940734,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07163839936256408,
+                    0.07203519940376282,
+                    0.07139520049095154,
+                    0.0722495973110199,
+                    0.07200639843940734
+                  ],
+                  "tile": "128x32x256",
+                  "variant": 4
+                },
+                {
+                  "error": null,
+                  "max_abs": 0.03125,
+                  "ms": 0.07205920219421387,
+                  "parity": true,
+                  "samples_ms": [
+                    0.07205920219421387,
+                    0.07245919704437256,
+                    0.07180960178375244,
+                    0.07323520183563233,
+                    0.07188640236854553
+                  ],
+                  "tile": "128x32x128",
+                  "variant": 5
+                }
+              ],
+              "max_abs": 0.03125,
+              "module": "proj_out",
+              "native_ms": 0.07200639843940734,
+              "native_speedup": 1.454670763680389,
+              "selected_backend": "cutlass-sm120",
+              "selected_kernel_variant": 4,
+              "shape": [
+                1728,
+                3072,
+                128,
+                false
+              ],
+              "static_vs_dynamic_max_abs": 0.0,
+              "torchao_ms": 0.10474560260772706,
+              "torchao_samples_ms": [
+                0.10593279600143432,
+                0.10460159778594971,
+                0.10490239858627319,
+                0.10474560260772706,
+                0.10442399978637695
+              ]
+            }
+          ]
+        },
+        "requested": true,
+        "trace_validation": null
+      },
+      "prequant_qkv_fusion": {
+        "enabled": true,
+        "expected_nvfp4_gemms_per_step": 89,
+        "fallback": null,
+        "fused_double_blocks": 5,
+        "inactive_bf16_fallback_projections": 30,
+        "nvfp4_linear_modules": 89,
+        "projection_validation": [
+          {
+            "bf16_cosine": 0.9914050102233887,
+            "bf16_relative_l2": 0.13108666241168976,
+            "block": 0,
+            "incremental_cosine": 0.9979395270347595,
+            "incremental_relative_l2": 0.06418441236019135,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9909549355506897,
+            "bf16_relative_l2": 0.13444092869758606,
+            "block": 0,
+            "incremental_cosine": 0.9986515045166016,
+            "incremental_relative_l2": 0.05194282904267311,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.990868330001831,
+            "bf16_relative_l2": 0.13504649698734283,
+            "block": 1,
+            "incremental_cosine": 0.9970871210098267,
+            "incremental_relative_l2": 0.07629965245723724,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9909267425537109,
+            "bf16_relative_l2": 0.13470596075057983,
+            "block": 1,
+            "incremental_cosine": 0.9976909160614014,
+            "incremental_relative_l2": 0.06793557107448578,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9909354448318481,
+            "bf16_relative_l2": 0.1346881091594696,
+            "block": 2,
+            "incremental_cosine": 0.9973654747009277,
+            "incremental_relative_l2": 0.0725732147693634,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9908880591392517,
+            "bf16_relative_l2": 0.13486167788505554,
+            "block": 2,
+            "incremental_cosine": 0.9968528747558594,
+            "incremental_relative_l2": 0.07931029796600342,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9910204410552979,
+            "bf16_relative_l2": 0.1340114176273346,
+            "block": 3,
+            "incremental_cosine": 0.997094988822937,
+            "incremental_relative_l2": 0.07621126621961594,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9910169839859009,
+            "bf16_relative_l2": 0.13388998806476593,
+            "block": 3,
+            "incremental_cosine": 0.9975402355194092,
+            "incremental_relative_l2": 0.07009556144475937,
+            "stream": "text"
+          },
+          {
+            "bf16_cosine": 0.9910005331039429,
+            "bf16_relative_l2": 0.13420909643173218,
+            "block": 4,
+            "incremental_cosine": 0.9973416328430176,
+            "incremental_relative_l2": 0.0729081928730011,
+            "stream": "image"
+          },
+          {
+            "bf16_cosine": 0.9910097122192383,
+            "bf16_relative_l2": 0.13404753804206848,
+            "block": 4,
+            "incremental_cosine": 0.9974066019058228,
+            "incremental_relative_l2": 0.07205890119075775,
+            "stream": "text"
+          }
+        ],
+        "requested": true
+      },
+      "fused_qkv_packing": {
+        "report": {
+          "fused_post_attention_blocks": 20,
+          "patched_double_blocks": 5,
+          "patched_single_blocks": 20,
+          "validation": {
+            "double": {
+              "max_abs": 0.03125,
+              "relative_l2": 0.002771004568785429
+            },
+            "single": {
+              "max_abs": 0.03125,
+              "post_attention_max_abs": 0.03125,
+              "post_attention_relative_l2": 0.002073918469250202,
+              "relative_l2": 0.002765934681519866
+            }
+          }
+        },
+        "requested": true
+      },
+      "prompt_and_vae_encode_overlapped": true,
+      "runtime_versions": {
+        "cudnn": 91900,
+        "torch": "2.11.0+cu130",
+        "torch_cuda": "13.0"
+      }
+    }
+  }
+}
