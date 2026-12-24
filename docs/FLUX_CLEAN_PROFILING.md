@@ -12,8 +12,12 @@ Two profilers are usable for this Modal workload:
   operator shapes and memory information, stage ranges, and a Chrome trace.
 - **Nsight Systems**: working. It retains a non-empty `.nsys-rep` timeline for
   CUDA launches, NVTX ranges, stream overlap, copies, and synchronization. The
-  capture sets `CuptiUseRawGpuTimestamps=false`, as in the successful compiled
-  captures already recorded in this project.
+  capture uses the pinned NVIDIA DevTools CLI
+  `2026.5.1.161-265138896106v0` and the
+  `CuptiUseRawGpuTimestamps=false` configuration from the successful compiled
+  captures already recorded in this project. The CUDA repository's default
+  `2025.3.2` package is not accepted: it produced a zero-byte report during
+  timestamp conversion.
 
 The problematic tool is **Nsight Compute**. On the Modal RTX PRO 6000 worker it
 fails before counter collection with `LibraryNotLoaded`, `Failed to initialize
@@ -85,8 +89,11 @@ Nsight child uses the submitted module's actual path.
 Before resubmitting the captures, both image-specific preflights completed:
 
 - PyTorch preflight: App `ap-g97JpwpenjB0FgCdpdXz6y` — ready;
-- Nsight Systems preflight: App `ap-0BGZ9x8Xsv5ysIwIZZNFz9` — ready, with
-  `NVIDIA Nsight Systems version 2025.3.2.474-253236389321v0`.
+- Nsight Systems package preflight: App `ap-0BGZ9x8Xsv5ysIwIZZNFz9` — ready,
+  with the wrong default 2025.3.2 package identified and rejected;
+- corrected Nsight Systems smoke preflight: App `ap-6NUpdiqHHBc21mg9OaInmr` —
+  ready, with a non-empty 62,251-byte report from
+  `2026.5.1.161-265138896106v0`.
 
 The corrected four captures were submitted only after these preflights passed:
 
@@ -94,8 +101,8 @@ The corrected four captures were submitted only after these preflights passed:
 |---|---|---|
 | DCT rewind + TAEF2 | PyTorch Profiler | `ap-g7nnAmfMBlyHYrYinZesSz` |
 | SelfLift-zero + TAEF2 | PyTorch Profiler | `ap-RGRtQwuRYrM5LkSNKOcXaO` |
-| DCT rewind + TAEF2 | Nsight Systems | `ap-qzoxtJHCi9wNbiS0S2UDN3` |
-| SelfLift-zero + TAEF2 | Nsight Systems | `ap-7NJ2n5muQqM4goqj8RxT21` |
+| DCT rewind + TAEF2 | Nsight Systems | `ap-vb8OhkPwCv4urPHsaygRCX` |
+| SelfLift-zero + TAEF2 | Nsight Systems | `ap-ExhcEmgjmG5xSG8tc3nCi4` |
 
 When results are requested, inspect the corrected App IDs once and then read
 the specific Volume manifests. Do not continuously stream logs. A hard failure

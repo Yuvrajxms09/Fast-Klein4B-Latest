@@ -36,7 +36,28 @@ import progressive_resolution_benchmark as benchmark  # noqa: E402
 
 
 PROFILE_APP = modal.App("klein4b-progressive-profile")
-NSYS_IMAGE = benchmark.image.apt_install("cuda-nsight-systems-13-0").run_commands(
+NSYS_SYSTEMS_VERSION = "2026.5.1.161-265138896106v0"
+NSYS_SYSTEMS_RELEASE = "2026.5.1"
+NSYS_IMAGE = benchmark.image.run_commands(
+    "apt-get update && "
+    "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl gnupg && "
+    "rm -rf /usr/local/cuda*/NsightSystems-cli-* /opt/nvidia/nsight-systems* && "
+    "apt-get remove --purge -y --allow-change-held-packages 'nsight-systems*' || true && "
+    f"NSYS_VERSION='{NSYS_SYSTEMS_VERSION}' && "
+    f"NSYS_RELEASE='{NSYS_SYSTEMS_RELEASE}' && "
+    'NSYS_REPO="https://developer.download.nvidia.com/devtools/repos/ubuntu$(. /etc/lsb-release; echo "$DISTRIB_RELEASE" | tr -d .)/$(dpkg --print-architecture)" && '
+    'curl -fsSL "${NSYS_REPO}/nvidia.pub" -o /usr/share/keyrings/nvidia-devtools.asc && '
+    'echo "deb [signed-by=/usr/share/keyrings/nvidia-devtools.asc] ${NSYS_REPO}/ /" > /etc/apt/sources.list.d/nvidia-devtools.list && '
+    'apt-get update && '
+    'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "nsight-systems-cli-${NSYS_RELEASE}=${NSYS_VERSION}" && '
+    'nsys --version && '
+    "test \"$(dpkg-query -W -f='${Version}' \"nsight-systems-cli-${NSYS_RELEASE}\")\" = \"${NSYS_VERSION}\" && "
+    'NSYS_CONFIG="$(nsys -z)" && '
+    'mkdir -p "$(dirname "${NSYS_CONFIG}")" && '
+    'printf "%s\\n" "CuptiUseRawGpuTimestamps=false" > "${NSYS_CONFIG}" && '
+    'grep -Fx "CuptiUseRawGpuTimestamps=false" "${NSYS_CONFIG}" && '
+    'rm -f /etc/apt/sources.list.d/nvidia-devtools.list /usr/share/keyrings/nvidia-devtools.asc && '
+    'apt-get clean && rm -rf /var/lib/apt/lists/*',
     "command -v nsys && nsys --version",
     "nsys profile --help | grep -q -- '--capture-range-end'",
     "nsys profile --help | grep -q -- '--force-overwrite'",
@@ -367,8 +388,57 @@ def _preflight_impl(*, profiler: str) -> str:
         if nsys.returncode != 0:
             raise RuntimeError(f"nsys preflight failed with exit code {nsys.returncode}")
         nsys_version = nsys.stdout.strip()
+        smoke_dir = (
+            Path(benchmark.VOLUME_MOUNT)
+            / "profiling"
+            / "flux_clean_progressive"
+            / f"preflight_nsys_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ_%f')}"
+        )
+        smoke_dir.mkdir(parents=True, exist_ok=False)
+        smoke_base = smoke_dir / "nsys_smoke"
+        smoke_env = os.environ.copy()
+        smoke_env["CuptiUseRawGpuTimestamps"] = "false"
+        smoke_exit = _run_command(
+            [
+                "nsys",
+                "profile",
+                "--trace=cuda,nvtx",
+                "--sample=none",
+                "--cpuctxsw=none",
+                "--capture-range=cudaProfilerApi",
+                "--capture-range-end=stop",
+                "--force-overwrite=true",
+                f"--output={smoke_base}",
+                sys.executable,
+                "-c",
+                (
+                    "import torch; torch.ones(1, device='cuda'); torch.cuda.synchronize(); "
+                    "torch.cuda.cudart().cudaProfilerStart(); x=torch.ones(1024, device='cuda')+1; "
+                    "torch.cuda.synchronize(); torch.cuda.cudart().cudaProfilerStop(); assert x[0].item()==2"
+                ),
+            ],
+            output=smoke_dir / "nsys_smoke.log",
+            env=smoke_env,
+        )
+        smoke_report = smoke_base.with_suffix(".nsys-rep")
+        smoke_bytes = smoke_report.stat().st_size if smoke_report.is_file() else 0
+        if smoke_exit != 0 or smoke_bytes == 0:
+            (smoke_dir / "preflight_failure.json").write_text(
+                json.dumps(
+                    {"exit_code": smoke_exit, "report": str(smoke_report), "report_bytes": smoke_bytes},
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            benchmark.MODEL_VOLUME.commit()
+            raise RuntimeError(
+                "Nsight Systems smoke preflight failed; model profiling was not attempted "
+                f"(exit_code={smoke_exit}, report_bytes={smoke_bytes})"
+            )
+        result_smoke = {"report": str(smoke_report), "report_bytes": smoke_bytes}
     else:
         nsys_version = None
+        result_smoke = None
     result = {
         "status": "ready",
         "profiler": profiler,
@@ -377,6 +447,7 @@ def _preflight_impl(*, profiler: str) -> str:
         "torch_version": torch.__version__,
         "cuda_version": torch.version.cuda,
         "nsys_version": nsys_version,
+        "nsys_smoke": result_smoke,
         "required_paths_present": True,
     }
     payload = json.dumps(result, sort_keys=True)
