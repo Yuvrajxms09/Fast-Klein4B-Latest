@@ -90,12 +90,21 @@ def _repo_root() -> str:
     return str(Path(__file__).resolve().parent)
 
 
+def _dependency_root(name: str) -> Path:
+    """Prefer vendored dependencies, then support the original sibling layout."""
+    repo_root = Path(_repo_root())
+    vendored = repo_root / "vendor" / name
+    if vendored.is_dir():
+        return vendored
+    sibling = repo_root.parent / name
+    return sibling
+
+
 CUTLASS_INCLUDE_SOURCE = (
-    Path(_repo_root()).parent / "F2K_CUDA" / "third_party" / "cutlass" / "include"
+    _dependency_root("F2K_CUDA") / "third_party" / "cutlass" / "include"
 )
 CUTLASS_UTIL_INCLUDE_SOURCE = (
-    Path(_repo_root()).parent
-    / "F2K_CUDA"
+    _dependency_root("F2K_CUDA")
     / "third_party"
     / "cutlass"
     / "tools"
@@ -150,17 +159,17 @@ image = (
     )
     .add_local_dir(_repo_root(), remote_path="/root/klein4B", copy=True)
     .add_local_dir(
-        str(Path(_repo_root()).parent / "diffusers"),
+        str(_dependency_root("diffusers")),
         remote_path="/root/diffusers",
         copy=True,
     )
     .add_local_dir(
-        str(Path(_repo_root()).parent / "ao"),
+        str(_dependency_root("ao")),
         remote_path="/root/ao",
         copy=True,
     )
     .add_local_dir(
-        str(Path(_repo_root()).parent / "Model-Optimizer"),
+        str(_dependency_root("Model-Optimizer")),
         remote_path="/root/Model-Optimizer",
         copy=True,
     )

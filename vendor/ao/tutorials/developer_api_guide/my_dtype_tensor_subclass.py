@@ -1,0 +1,285 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the BSD 3-Clause license found in the
+# LICENSE file in the root directory of this source tree.
+
+"""
+Following is an example for a simple dtype implemented with tensor subclass
+it shows
+    * the basic structure of a new dtype tensor subclass (__new__, __init__, __tensor_flatten__, __tensor_unflatten__)
+    * two types of dispatch that people can overwrite (__torch_function__, __torch_dispatch__)
+    * how the tensor subclass composes with torch.compile to get speedup
+"""
+
+from typing import Optional
+
+import torch
+from torch.utils._python_dispatch import return_and_correct_aliasing
+
+from torchao.quantization import (
+    MappingType,
+    choose_qparams_affine,
+    dequantize_affine,
+    quantize_affine,
+)
+from torchao.utils import TorchAOBaseTensor
+
+aten = torch.ops.aten
+
+
+##############################
+# Tensor Subclass Definition #
+##############################
+
+
+class MyDTypeTensor(TorchAOBaseTensor):
+    """A simple int16 quantized tensor subclass.
+
+    Stores the quantized integer data and per-row scale directly. The
+    ``transposed`` flag is a metadata bit used to support a logical
+    transpose without materializing a transposed copy of the data; the
+    transpose is applied lazily inside ``dequantize``. This is useful
+    for tensor parallelism, where we want a transposed view of the
+    weight without paying the cost of a real transpose.
+
+    Inheriting from ``TorchAOBaseTensor`` provides the ``implements`` and
+    ``implements_torch_function`` helpers used below; see
+    :class:`~torchao.utils.TorchAOBaseTensor` for more details.
+    """
+
+    """We need to define __new__ for constructing a new tensor subclass instance and __init__ for initialize
+    the instance. There is no requirement on what the argument list should look like here, only requirement is
+    that `__new__` must return a Tensor instance with `torch.Tensor._make_wrapper_subclass(cls, shape, ...)` call
+    """
+
+    @staticmethod
+    def __new__(
+        cls,
+        int_data: torch.Tensor,
+        scale: torch.Tensor,
+        transposed: bool = False,
+        dtype: Optional[torch.dtype] = None,
+        requires_grad: bool = False,
+    ):
+        shape = int_data.shape[::-1] if transposed else int_data.shape
+        kwargs = {
+            "device": int_data.device,
+            "layout": int_data.layout,
+            "dtype": dtype,
+            "requires_grad": requires_grad,
+        }
+        return torch.Tensor._make_wrapper_subclass(cls, shape, **kwargs)  # type: ignore[attr-defined]
+
+    def __init__(
+        self,
+        int_data: torch.Tensor,
+        scale: torch.Tensor,
+        transposed: bool = False,
+        dtype: Optional[torch.dtype] = None,
+        requires_grad: bool = False,
+    ):
+        self.int_data = int_data
+        self.scale = scale
+        self.transposed = transposed
+
+    """__tensor_flatten__ and __tensor_unflatten__ are used to desugar the tensor into native Tensors/attributes and
+    reconstruct the tensor subclass instance from the desugared tensor and attributes, these are required to define
+    a Tensor subclass for torch.compile support
+    """
+
+    def __tensor_flatten__(self):
+        """
+        Given an instance, returns the names of its tensor fields and a list of
+        non-tensor attributes needed to reconstruct it.
+        """
+        return ["int_data", "scale"], [self.transposed, self.dtype, self.requires_grad]
+
+    @classmethod
+    def __tensor_unflatten__(
+        cls, tensor_data_dict, tensor_attributes, outer_size, outer_stride
+    ):
+        """
+        Given the flattened data above, returns a class instance.
+        ``tensor_data_dict`` maps tensor field name to ``Tensor``;
+        ``tensor_attributes`` is the list of non-tensor attributes.
+        """
+        int_data = tensor_data_dict["int_data"]
+        scale = tensor_data_dict["scale"]
+        transposed, dtype, requires_grad = tensor_attributes
+        return cls(
+            int_data,
+            scale,
+            transposed=transposed,
+            dtype=dtype,
+            requires_grad=requires_grad,
+        )
+
+    """classmethod that converts from a floating point Tensor (fp32/fp16/bf16) to the current dtype
+    """
+
+    @classmethod
+    def from_float(cls, input_float: torch.Tensor):
+        mapping_type = MappingType.SYMMETRIC
+        block_size = (1, input_float.shape[-1])
+        dtype = torch.int16
+        scale, zero_point = choose_qparams_affine(
+            input_float, mapping_type, block_size, dtype
+        )
+        int_data = quantize_affine(input_float, block_size, scale, zero_point, dtype)
+        return cls(int_data, scale)
+
+    def dequantize(self, output_dtype=None):
+        """We can define a dequantize method to convert the quantized tensor to a floating point tensor"""
+        if output_dtype is None:
+            output_dtype = torch.get_default_dtype()
+        block_size = (1, self.int_data.shape[-1])
+        res = dequantize_affine(
+            self.int_data,
+            block_size,
+            self.scale,
+            None,
+            self.int_data.dtype,
+            output_dtype=output_dtype,
+        )
+        if self.transposed:
+            res = res.t()
+        return res
+
+    def __repr__(self):
+        return (
+            f"{self.__class__.__name__}(data={self.dequantize()}, shape={self.shape}, "
+            f"device={self.device}, dtype={self.dtype}, requires_grad={self.requires_grad})"
+        )
+
+    def _apply_fn_to_data(self, fn):
+        """
+        Used for implementing aten ops by applying them only to the relevant tensor attributes.
+        """
+        return self.__class__(
+            fn(self.int_data),
+            fn(self.scale),
+            transposed=self.transposed,
+            dtype=self.dtype,
+            requires_grad=self.requires_grad,
+        )
+
+    """There are two entry points that we can modify the behavior of a pytorch op: torch_function and torch_dispatch:
+
+    __torch_function__: will be called whenever a torch level function is called on the Tensor object, for example: torch.nn.functional.linear,
+    tensor.detach, tensor.reshape, tensor.t etc.
+
+    __torch_dispatch__: will be called in the C++ dispatcher, when an aten operator is called on the Tensor object, for example:
+    aten.mm, aten.addmm, aten.detach.default, aten.t.default etc.
+
+    We have some helper functions that can dispatch to the functions registered with MyDTypeTensor.implements, but if the default implementation does not work for your use case, please feel free to customize it
+    """
+
+
+#####################################################
+# torch functional and aten operator implementation #
+#####################################################
+
+implements = MyDTypeTensor.implements
+implements_torch_function = MyDTypeTensor.implements_torch_function
+
+
+def _quantized_linear_op(input_tensor, weight_tensor, bias):
+    if isinstance(input_tensor, MyDTypeTensor):
+        input_tensor = input_tensor.dequantize()
+    if isinstance(weight_tensor, MyDTypeTensor):
+        weight_tensor = weight_tensor.dequantize()
+    return torch.nn.functional.linear(input_tensor, weight_tensor, bias)
+
+
+@implements_torch_function(torch.nn.functional.linear)
+def _(func, types, args, kwargs):
+    input_tensor, weight_tensor, bias = (
+        args[0],
+        args[1],
+        args[2] if len(args) > 2 else None,
+    )
+    # using try/except here so that we can have a general fallback when input_tensor/weight_tensor
+    # is not picked up by any of the dispatch paths in `_quantized_linear_op`, this allows us to
+    # make the branches easier to understand in `_quantized_linear_op`
+    try:
+        return _quantized_linear_op(input_tensor, weight_tensor, bias)
+    except NotImplementedError:
+        if isinstance(input_tensor, MyDTypeTensor):
+            input_tensor = input_tensor.dequantize()
+        if isinstance(weight_tensor, MyDTypeTensor):
+            weight_tensor = weight_tensor.dequantize()
+        return torch.nn.functional.linear(input_tensor, weight_tensor, bias)
+
+
+@implements(aten.detach.default)
+def _(func, types, args, kwargs):
+    # `return_and_correct_aliasing` should be used by wrapper tensor ``__torch_dispatch__`` subclasses that would like to
+    # work with torch.compile. It ensures that the subclass properly implements the aliasing behavior of every op,
+    # which is needed for correctness in AOTAutograd.
+
+    # `_apply_fn_to_data` just applies the function to the tensor data in `args[0]`, `args[0]` is a tensor subclass
+    # of `my_dtype`
+    return return_and_correct_aliasing(
+        func, args, kwargs, args[0]._apply_fn_to_data(torch.detach)
+    )
+
+
+#####################
+# Factory functions #
+#####################
+to_my_dtype = MyDTypeTensor.from_float
+
+
+########
+# Test #
+########
+def main():
+    from torchao.utils import benchmark_model
+
+    class M(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.linear = torch.nn.Linear(1024, 128)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.linear(x)
+
+    m = M()
+    example_inputs = (100 * torch.randn(512, 1024),)
+    NUM_WARMUPS = 10
+    NUM_RUNS = 100
+
+    for _ in range(NUM_WARMUPS):
+        m(*example_inputs)
+    print("before quantization:", benchmark_model(m, NUM_RUNS, example_inputs))
+
+    compiled = torch.compile(m, mode="max-autotune")
+    for _ in range(NUM_WARMUPS):
+        compiled(*example_inputs)
+    print("after compile:", benchmark_model(compiled, NUM_RUNS, example_inputs))
+
+    # convert weights to quantized weights
+    m.linear.weight = torch.nn.Parameter(
+        to_my_dtype(m.linear.weight), requires_grad=False
+    )
+
+    for _ in range(NUM_WARMUPS):
+        m(*example_inputs)
+
+    print("after quantization:", benchmark_model(m, NUM_RUNS, example_inputs))
+
+    m = torch.compile(m, mode="max-autotune")
+
+    for _ in range(NUM_WARMUPS):
+        m(*example_inputs)
+
+    # NOTE: currently there is no speedup because we just dequantize the weight in the _quantized_linear op
+    # we plan to add custom op example in the future and that will help us to get speedup
+    print(
+        "after quantization and compile:", benchmark_model(m, NUM_RUNS, example_inputs)
+    )
+
+
+if __name__ == "__main__":
+    main()
