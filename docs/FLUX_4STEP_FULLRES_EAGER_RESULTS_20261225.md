@@ -215,13 +215,19 @@ Evaluated all 4 presets across 7 diverse images × 29 prompts (Taj Mahal, Berlin
 | Preset | 29-Prompt Mean / Median / Min | Avg PSNR vs `V0` (29 prompts) | Production Status |
 | :--- | ---: | ---: | :--- |
 | **`V0_baseline_82ms`** | **81.69 / 81.48 / 81.39 ms** | Reference | Zero-skip reference |
-| **`V3_65ms`** | **65.89 / 65.55 / 65.45 ms** | **25.46 dB** | **TOP CANDIDATE** (clearest faces, full darkening fix) |
-| **`V2_61ms`** | **61.40 / 60.74 / 60.59 ms** | **23.32 dB** | **TOP CANDIDATE** (Step 4 100% untouched, sharpest `<62 ms`) |
+| **`V3_65ms`** | **65.89 / 65.55 / 65.45 ms** | **25.46 dB** | **CURRENT BEST (Primary Production Default)** (clearest faces, full darkening fix) |
+| **`V2_61ms`** | **61.40 / 60.74 / 60.59 ms** | **23.32 dB** | **SECOND BEST (Fast Alternative)** (Step 4 100% untouched, ~4 ms faster) |
 | **`V1_57ms`** | 58.75 / 58.71 / 58.15 ms | 21.75 dB | **REJECTED** (distorted/soft faces, blurry edits, weaker physics/shapes) |
 
-### Decision
-- **`V2_61ms` and `V3_65ms` are the top two production candidates** (final winner to be selected between them).
-- **`V1_57ms` and all `<60 ms` step-skipping configs (`c3`, `c4`, `c5`, `c6`) are permanently rejected for production** because skipping Step 4 blocks (`>=10%`) degrades facial clarity (especially distant faces like RDJ & Josh Brolin), blurs fine edits, and weakens physical/shape coherence.
+### Final Decision (Confirmed Across 83 Total Prompts)
+Evaluated `V2_61ms` vs `V3_65ms` across two additional suites:
+- **6 Face Portraits × 24 Prompts (`ap-LiLDvUrWFA1YDS31LRdFxV`):** `V3_65ms` = **65.58 ms** mean / **65.42 ms** median; `V2_61ms` = **61.27 ms** mean / **61.20 ms** median.
+- **10 Images × 30 Removal/Replacement/Addition Prompts (`ap-7STayBrpWFOL1yoiqimcjE`):** `V3_65ms` = **64.76 ms** mean / **64.69 ms** median; `V2_61ms` = **61.00 ms** mean / **60.99 ms** median.
+
+**Finalized Production Hierarchy:**
+1. **Current Best (Primary Default): `V3_65ms`** (`~64.8–65.9 ms`) — Step 1, Step 2, and Step 4 100% full; Step 3 reused (`1.35 ms`). Eliminated Winona facial/eyebrow distortion (`#17`), rendered cleaner jewelry/butterfly details, and preserved full night-scene lighting.
+2. **Second Best (Fast Alternative): `V2_61ms`** (`~61.0–61.4 ms`) — Step 1 and Step 4 100% full; Step 2 `30%` single skip (`6/20`); Step 3 reused (`1.35 ms`).
+3. **Rejected:** `V1_57ms` and all `<60 ms` step-skipping configs (`c3`, `c4`, `c5`, `c6`).
 
 
 
