@@ -94,6 +94,30 @@ EVAL_SUITE: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
+LANDSCAPE_8_SUITE: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "blue_car",
+        "/root/eval_inputs/blue_car_resize.jpeg",
+        (
+            "make the blue car black",
+            "put the blue car in a night scene",
+            "add a red surfboard on top of the car roof",
+            "remove the black SUV parked behind the blue car",
+        ),
+    ),
+    (
+        "bird",
+        "/root/eval_inputs/bird_reference.jpg",
+        (
+            "change the color of the bird to pink",
+            "make it night time in the image",
+            "add a tiny golden crown on the bird's head",
+            "put the bird on a snowy pine branch in winter",
+        ),
+    ),
+)
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:48]
 
@@ -292,6 +316,8 @@ def run_fullres_eager_eval(
     fuse_qwen_rmsnorm: bool = False,
     compile_graphs: bool = False,
     skip_cached: bool = False,
+    landscape_only: bool = False,
+    include_preprocess: bool = False,
 ) -> dict:
     import torch
     from PIL import Image
@@ -359,10 +385,15 @@ def run_fullres_eager_eval(
     pipe._get_vae_bn_constants(vae_constant_ref)
     pipe.transformer.set_attention_backend("native")
 
-    # Preprocess all 4 evaluation images once (outside timing).
+    from comfy_image_preprocess import prepare_pil_for_klein
+
+    active_suite = LANDSCAPE_8_SUITE if landscape_only else EVAL_SUITE
+    raw_images: dict[str, Image.Image] = {}
     prepared_images: dict[str, torch.Tensor] = {}
-    for img_key, img_path, _ in EVAL_SUITE:
-        pil_img = Image.open(img_path).convert("RGB").resize((width, height))
+    for img_key, img_path, _ in active_suite:
+        raw_pil = Image.open(img_path).convert("RGB")
+        raw_images[img_key] = raw_pil
+        pil_img = prepare_pil_for_klein(raw_pil, width=width, height=height, mode="center_crop", upscale_method="lanczos")
         prep = pipe.image_processor.preprocess(pil_img, height=height, width=width, resize_mode="crop")
         if prep.device.type == "cpu" and not prep.is_pinned():
             prep = prep.pin_memory()
@@ -378,10 +409,12 @@ def run_fullres_eager_eval(
     qwen_static_scales = None
     if use_static_act_scales:
         def _calibrate_transformer():
-            for img_key, cal_prompt in (
-                ("blue_car", "make the blue car black"),
-                ("portrait", "make him wear black sunglasses"),
-            ):
+            cal_pairs = (
+                (("blue_car", "make the blue car black"), ("bird", "change the color of the bird to pink"))
+                if landscape_only
+                else (("blue_car", "make the blue car black"), ("portrait", "make him wear black sunglasses"))
+            )
+            for img_key, cal_prompt in cal_pairs:
                 pipe._prompt_cache.clear()
                 _run_fullres_4step_request(
                     pipe,
@@ -553,17 +586,26 @@ def run_fullres_eager_eval(
     saved_images: list[tuple[str, Any]] = []
 
     sample_idx = 0
-    for img_key, _, prompts in EVAL_SUITE:
+    for img_key, _, prompts in active_suite:
         prep_img = prepared_images[img_key]
+        raw_pil = raw_images[img_key]
         for prompt in prompts:
             sample_idx += 1
             pipe._prompt_cache.clear()
-            out_img, meta, w_ms, c_ms = _timed_call(
-                torch,
-                lambda p=prompt, im=prep_img: _run_fullres_4step_request(
+            def _do_req(p=prompt, im=prep_img, rpil=raw_pil):
+                if include_preprocess:
+                    pil_fit = prepare_pil_for_klein(
+                        rpil, width=width, height=height, mode="center_crop", upscale_method="lanczos"
+                    )
+                    im_in = pipe.image_processor.preprocess(
+                        pil_fit, height=height, width=width, resize_mode="crop"
+                    )
+                else:
+                    im_in = im
+                return _run_fullres_4step_request(
                     pipe,
                     prompt=p,
-                    full_image=im,
+                    full_image=im_in,
                     height=height,
                     width=width,
                     generator_seed=generator_seed,
@@ -571,8 +613,8 @@ def run_fullres_eager_eval(
                     guidance_scale=guidance_scale,
                     overlap_preparation=profile["overlap_preparation"],
                     max_sequence_length=max_sequence_length,
-                ),
-            )
+                )
+            out_img, meta, w_ms, c_ms = _timed_call(torch, _do_req)
             fname = f"{sample_idx:02d}_{img_key}_{_slug(prompt)}.png"
             saved_images.append((fname, out_img))
             new_wall_ms.append(w_ms)
@@ -734,6 +776,8 @@ def main(
     use_static_act_scales: bool = True,
     compile_graphs: bool = False,
     skip_cached: bool = False,
+    landscape_only: bool = False,
+    include_preprocess: bool = False,
 ) -> None:
     run_fullres_eager_eval.remote(
         output_tag=output_tag,
@@ -747,4 +791,6 @@ def main(
         use_static_act_scales=use_static_act_scales,
         compile_graphs=compile_graphs,
         skip_cached=skip_cached,
+        landscape_only=landscape_only,
+        include_preprocess=include_preprocess,
     )

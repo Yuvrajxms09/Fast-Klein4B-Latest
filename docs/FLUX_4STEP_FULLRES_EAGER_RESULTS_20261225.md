@@ -135,5 +135,15 @@ Tested `compile_graphs=True` (`mode="max-autotune"`, `dynamic=False`) on `w5_cha
 - `compiled_w5_s2_20_d4` also failed with `InternalTorchDynamoError: accessing tensor output of CUDAGraphs that has been overwritten` on `state["delta_dbl_enc"]`.
 - **Conclusion:** Our manual `torch.cuda.CUDAGraph` + hand-fused Blackwell CUDA stack (`64.71 ms` new-prompt eager, 0s compile) already matches `torch.compile` on the Transformer and avoids Dynamo graph breaks / buffer-aliasing errors. Even with Qwen3 graph breaks fixed, `torch.compile` would only save ~0.5 ms (on TAEF2 decode) at the cost of ~2 min compile time.
 
+---
+
+## 9. Wave 6 — ComfyUI-Preprocessed Warm Consistency Check (`blue_car` + `bird`, 8 Varied Prompts)
+
+Added standalone [comfy_image_preprocess.py](file:///Users/yuvraj/Desktop/qwen_realtime/qwen-image-21-realtime-benchmark/optimization_reference/klein4B/comfy_image_preprocess.py) (bit-for-bit verified `max_abs_diff = 0.0` against `comfyanonymous/ComfyUI` `LoadImage`, `ImageScale(crop="center")`, `ImageScaleToMaxDimension`, and `comfy.utils.common_upscale`) and verified warm consistency of `w5_chained_s2_20_d4` across 8 varied prompts (4 on `blue_car_resize.jpeg`, 4 on `bird_reference.jpg`):
+
+- **Preprocessing excluded (`ap-JogVik5foX26B8yEmxwZLC`):** **66.33 ms mean / 66.38 ms median / 65.09 ms min / 67.10 ms max** (`±1.0 ms` variance across all 8 prompts, GPU stage sum `66.07 ms`).
+- **Preprocessing included (`ap-h3MAk0w839EYXMESTPRkG3`):** GPU stage sum **64.85 ms**; CPU Lanczos resize adds ~3 ms on `576×384` (`67.4–70.7 ms`) and ~16 ms on `1200×742` (`80.1–81.7 ms`), confirming production should preprocess once on upload or use GPU `bicubic`/`area` (`<0.2 ms`).
+
+
 
 
