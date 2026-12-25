@@ -44,6 +44,9 @@ FULLRES_APP = modal.App("klein4b-fullres-4step-eager")
 
 
 def _inputs_root() -> Path:
+    local_inputs = Path(__file__).resolve().parent / "inputs"
+    if local_inputs.is_dir():
+        return local_inputs
     return Path(__file__).resolve().parent.parent.parent / "inputs"
 
 
