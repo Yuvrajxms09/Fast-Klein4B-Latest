@@ -4,6 +4,10 @@ This is the active profiling record for FLUX.2 Klein 4B. These captures are
 diagnostic; their elapsed times include profiler overhead and do not replace
 the clean benchmark rows in [`FLUX_PROGRESSIVE_RESULTS.md`](FLUX_PROGRESSIVE_RESULTS.md).
 
+The completed 2026-12-24 capture inventory, failure history, checksums, and
+local download layout are recorded in
+[`FLUX_CLEAN_PROFILING_RUN_20261224.md`](FLUX_CLEAN_PROFILING_RUN_20261224.md).
+
 ## Tool status
 
 Two profilers are usable for this Modal workload:

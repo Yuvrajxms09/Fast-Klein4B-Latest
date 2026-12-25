@@ -36,7 +36,10 @@ Read these before changing code or launching Modal:
    the port and validation record for the 108/105 ms optimization stack.
 6. [`docs/FLUX_CLEAN_PROFILING.md`](docs/FLUX_CLEAN_PROFILING.md) — active
    PyTorch Profiler/Nsight Systems status, capture contract, and Volume layout.
-7. This repository's `README.md`, `modal_bench_inference_nvfp4.py`,
+7. [`docs/FLUX_CLEAN_PROFILING_RUN_20261224.md`](docs/FLUX_CLEAN_PROFILING_RUN_20261224.md)
+   — exact completed profiler Apps, artifact paths, checksums, failure history,
+   and local Downloads handoff. This is an inventory, not profiler analysis.
+8. This repository's `README.md`, `modal_bench_inference_nvfp4.py`,
    `klein_pipeline.py`, `cache_dit_klein.py`, `taef2_vae.py`, and the vendored
    dependency provenance files.
 
@@ -248,6 +251,19 @@ If a hard error occurs, stop the exact App by ID with
 `modal app stop --yes <APP_ID>`, preserve the failure log/manifest, and only
 retry after a concrete code or environment change. Do not leave a failing App
 in a crash loop.
+
+## Completed profiler artifact handoff
+
+The corrected four-run profiling pass is recorded in
+[`docs/FLUX_CLEAN_PROFILING_RUN_20261224.md`](docs/FLUX_CLEAN_PROFILING_RUN_20261224.md).
+For a completed profiler batch, check the four App states once, then read the
+four Volume manifests. Do not continuously poll or stream logs. Download the
+complete profiler directories, including manifests, logs, raw traces, exported
+SQLite files, and outputs, to the documented local Downloads path. Keep
+`.nsys-rep`, `.sqlite`, Chrome trace JSON, model weights, credentials, and
+Modal Volume contents out of Git; the Volume and local Downloads copy are the
+artifact stores. Defer interpretation to a separate analysis session and do
+not turn profiler-inflated elapsed time into a clean latency claim.
 
 ## Fresh-chat model and kickoff contract
 
