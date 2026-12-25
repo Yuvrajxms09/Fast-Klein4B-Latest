@@ -10,7 +10,19 @@ Timed requests measure **uncached new-prompt end-to-end wall latency** (`576×38
 
 ### Option A: Modal (`RTX-PRO-6000`)
 
-#### Prerequisites
+#### Shared Team Workspace (Already Provisioned & Deployed)
+If you are using the shared team Modal workspace (`support-13279`), `huggingface-secret`, `flux2-klein-4b-diffusers-assets` (model weights + cached SM120 `.so` builds), and the deployed app **`klein4b-4presets-eval-runner`** (`run_preset_eval`, scales to 0 when idle) are already set up. You can invoke the deployed function directly from Python without cloning or building:
+
+```python
+import modal
+from eval_4presets_runner import _default_spec  # or pass your own [{"image_key", "image_path", "prompt"}]
+
+fn = modal.Function.from_name("klein4b-4presets-eval-runner", "run_preset_eval")
+result = fn.remote("V3_65ms", "team_verify", _default_spec())
+print(result["wall_summary_ms"])
+```
+
+#### Fresh Modal Setup (Separate Workspace)
 1. Install and authenticate Modal:
    ```bash
    pip install modal

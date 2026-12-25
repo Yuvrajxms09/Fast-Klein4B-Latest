@@ -46,6 +46,7 @@ from modal_runtime import (
 from sweep_6configs_step_skip import _install_multistep_reuse, _run_4step_multistep
 
 PRESETS_APP = modal.App("klein4b-4presets-eval-runner")
+app = PRESETS_APP
 
 # (preset_name, s2_single_skip, s4_single_skip, reuse_step3)
 PRESET_DEFS: dict[str, tuple[int, int, bool]] = {
