@@ -60,5 +60,13 @@
     "c4_s2_10_s4_4": { "mean_ms": 55.70, "avg_psnr_db": 23.63, "verdict": "55ms usable edge (~90% quality)" },
     "c5_s2_12_s4_8": { "mean_ms": 50.96, "avg_psnr_db": 22.33, "verdict": "REJECTED (quality cliff: haze/ghosting)" },
     "c6_s2_14_s4_12": { "mean_ms": 46.99, "avg_psnr_db": 20.74, "verdict": "REJECTED (heavy smearing)" }
+  },
+  "official_4_presets_runner": {
+    "script": "eval_4presets_runner.py",
+    "command": "modal run --detach eval_4presets_runner.py --run-tag <tag> [--spec-json <spec.json>]",
+    "V1_57ms": { "config": "c2_s2_8_s4_2", "mean_ms": 57.65, "role": "V1 fastest best speed/quality balance" },
+    "V2_61ms": { "config": "c1_s2_6_s4_0", "mean_ms": 60.94, "role": "V2 Step-4-untouched ~61ms balance" },
+    "V3_65ms": { "config": "fix2_step3_reuse", "mean_ms": 64.71, "role": "V3 highest-quality fast tier" },
+    "V0_baseline_82ms": { "config": "w5_chained_full4step", "mean_ms": 82.25, "role": "V0 zero-skip highest-quality reference" }
   }
 }

@@ -193,6 +193,20 @@ Tested 6 principled configs in parallel across 6 `RTX-PRO-6000` GPUs (`sweep_6co
 2. **Hard Step-4 Quality Cliff:** Never skip more than **20% (`4/20`) of Step 4** — at 40% (`c5`, `50.96 ms`), final high-frequency sharpening collapses into visible haze and ghosting.
 3. **Asymmetry Rule Confirmed:** Always spend skip budget on **Step 2** before **Step 4** (`c2` at `57.65 ms` beat `c3` at `58.85 ms` by **+1.81 dB**), because Step 4 has no subsequent cleanup step.
 
+---
+
+## 12. Finalized 4 Official Evaluation Presets (`eval_4presets_runner.py`)
+
+Locked in for multi-image user evaluation batches via `modal run --detach eval_4presets_runner.py --run-tag <tag> [--spec-json <spec.json>]` (runs all 4 presets in parallel across 4 `RTX-PRO-6000` GPUs):
+
+| Official Preset | Underlying Config | New-Prompt Eager | Schedule (All 5 Double Blocks Full on Steps 1, 2, 4) | Role |
+| :--- | :--- | ---: | :--- | :--- |
+| **`V1_57ms`** | `c2_s2_8_s4_2` | **57.65 ms** | Step 1 Full · Step 2 `40%` single skip (`8/20`) · Step 3 Reused (`1.35 ms`) · Step 4 `10%` single skip (`2/20`) | **V1 — Fastest best speed/quality balance** (user visually approved) |
+| **`V2_61ms`** | `c1_s2_6_s4_0` | **60.94 ms** | Step 1 Full · Step 2 `30%` single skip (`6/20`) · Step 3 Reused (`1.35 ms`) · Step 4 **100% Full** | **V2 — Step-4-untouched ~61 ms balance** |
+| **`V3_65ms`** | `fix2_step3_reuse` | **~64.71 ms** | Step 1 Full · Step 2 **100% Full** · Step 3 Reused (`1.35 ms`) · Step 4 **100% Full** | **V3 — Highest-quality fast tier** (night-scene darkening solved) |
+| **`V0_baseline_82ms`** | `w5_chained_full4step` | **82.25 ms** | Steps 1, 2, 3, 4 **100% Full** (0 skipped) | **V0 — Zero-skip highest-quality reference** |
+
+
 
 
 
