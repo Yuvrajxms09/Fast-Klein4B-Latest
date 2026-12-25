@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-25",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition (SM120, CUDA 13.0, PyTorch 2.11.0+cu130)",
+  "contract": {
+    "resolution": "576x384",
+    "num_inference_steps": 4,
+    "guidance_scale": 1.0,
+    "seed": 0,
+    "max_sequence_length": 256,
+    "compile_graphs": false,
+    "primary_metric": "uncached_new_prompt_eager_ms",
+    "selflift_status": "PERMANENTLY_REJECTED (ap-mJC4tNZFqgfvRo7UuroBIp: 18.72 dB avg PSNR vs 25.58 dB for fullres_65ms_s2_20_d4)"
+  },
+  "current_best": {
+    "tag": "w5_chained_s2_20_d4",
+    "modal_app_id": "ap-XCcYIb02Z6pEGjJB89ZfV0",
+    "new_prompt_eager_ms": { "mean": 64.708, "median": 64.694, "min": 64.228, "gpu_stage_sum": 63.769 },
+    "cached_prompt_eager_ms": { "mean": 59.731, "median": 59.731 },
+    "per_step_denoise_ms": { "step1": 18.252, "step2": 1.353, "step3": 18.220, "step4": 18.210 },
+    "parity_vs_prev_best_psnr_db": 34.61,
+    "volume_output_dir": "flux2-klein-4b-diffusers-assets/bench_outputs_fullres_eager/w5_chained_s2_20_d4",
+    "command": "modal run --detach fullres_eager_benchmark.py --output-tag w5_chained_s2_20_d4 --max-sequence-length 256 --reuse-step2-blocks 20 --reuse-step2-double-blocks 4 --fuse-double-adaln --fuse-qwen-rmsnorm"
+  },
+  "previous_best": {
+    "tag": "w3_s2_20_d4",
+    "modal_app_id": "ap-FC2dYYCnrPlBI8gu6sHwqg",
+    "new_prompt_eager_ms": { "mean": 65.502, "median": 65.492, "min": 65.230, "gpu_stage_sum": 65.021 },
+    "cached_prompt_eager_ms": { "mean": 61.020, "median": 61.014 },
+    "per_step_denoise_ms": { "step1": 18.776, "step2": 1.342, "step3": 18.697, "step4": 18.693 },
+    "volume_output_dir": "flux2-klein-4b-diffusers-assets/bench_outputs_fullres_eager/w3_s2_20_d4"
+  },
+  "zero_skip_full_4step": {
+    "tag": "w5_chained_full4step",
+    "modal_app_id": "ap-3dXEXDjsKQ0kFUo7wu6kT5",
+    "new_prompt_eager_ms": { "mean": 82.254, "median": 82.166, "min": 81.619 },
+    "cached_prompt_eager_ms": { "mean": 77.910, "median": 77.820 },
+    "volume_output_dir": "flux2-klein-4b-diffusers-assets/bench_outputs_fullres_eager/w5_chained_full4step"
+  },
+  "twenty_prompt_3way_comparison": {
+    "modal_app_id": "ap-mJC4tNZFqgfvRo7UuroBIp",
+    "baseline_full4step_ms": 82.512,
+    "fullres_65ms_s2_20_d4_ms": 65.562,
+    "fullres_65ms_avg_psnr_db": 25.58,
+    "selflift_62ms_s256_ms": 53.376,
+    "selflift_avg_psnr_db": 18.72,
+    "volume_output_dir": "flux2-klein-4b-diffusers-assets/bench_outputs_compare_20"
+  },
+  "torch_compile_finding": {
+    "modal_app_id": "ap-E1LKo0jbUg2VtlQWuPS1d8",
+    "compiled_full4step_ms": 99.648,
+    "eager_cudagraph_full4step_ms": 82.254,
+    "summary": "Manual torch.cuda.CUDAGraph + hand-fused Blackwell kernels beat torch.compile(max-autotune) by 17.4ms (0s compile vs 134s) due to 27 Dynamo graph breaks on Qwen3 _QwenFusedQKVSlice and ~95% of transformer runtime already inside opaque custom CUDA/CUTLASS/Triton/Sage2 kernels."
+  }
+}

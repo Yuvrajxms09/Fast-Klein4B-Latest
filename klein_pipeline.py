@@ -538,8 +538,15 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
         prompt_embeds = prompt_embeds.repeat(1, num_images_per_prompt, 1)
         prompt_embeds = prompt_embeds.view(batch_size * num_images_per_prompt, seq_len, -1)
 
-        text_ids = self._prepare_text_ids(prompt_embeds)
-        text_ids = text_ids.to(device)
+        text_ids_cache = getattr(self, "_klein_text_ids_cache", None)
+        if text_ids_cache is None:
+            text_ids_cache = {}
+            self._klein_text_ids_cache = text_ids_cache
+        text_ids_key = (int(prompt_embeds.shape[0]), int(prompt_embeds.shape[1]), str(device))
+        text_ids = text_ids_cache.get(text_ids_key)
+        if text_ids is None:
+            text_ids = self._prepare_text_ids(prompt_embeds).to(device)
+            text_ids_cache[text_ids_key] = text_ids
         if self._cache_prompt:
             self._prompt_cache[cache_key] = (prompt_embeds, text_ids)
         return prompt_embeds, text_ids

@@ -2,9 +2,19 @@
 
 ## Active project scope
 
-The active project is **FLUX.2 Klein 4B (“Flux clean”)** inference on an
-NVIDIA RTX PRO 6000 Blackwell GPU. All new implementation, benchmarking,
-profiling, and optimization work must start from the upstream
+The active project is **real, full-resolution 4-step FLUX.2 Klein 4B (“Flux clean”) eager inference** (`compile_graphs=False`, **no prompt caching** for the primary metric, target **~60–70 ms eager** preserving quality) on an NVIDIA RTX PRO 6000 Blackwell GPU.
+
+- **SelfLift (`selflift_zero`) is PERMANENTLY REJECTED for production** (20-prompt 3-way visual eval `ap-mJC4tNZFqgfvRo7UuroBIp`: `18.72 dB` avg PSNR vs `25.58 dB` for `fullres_65ms_s2_20_d4`; SelfLift erased the subject on portrait beach replacement, replaced the bird on snowy branch, darkened Deadpool lightsaber, and drifted facial identity on oil painting). Low-resolution steps 1–3 (`288×192`) and DCT rewind remain out of scope.
+- **Active production foundation:** Full-res 4-step eager **`w5_chained_s2_20_d4`** (**`64.71 ms` mean / `64.23 ms` min** uncached new-prompt eager, **`59.73 ms`** cached, `seq=256`, `0s` compile; see `docs/FLUX_4STEP_FULLRES_EAGER_RESULTS_20261225.md`).
+- **`torch.compile(mode="max-autotune")` finding (`ap-E1LKo0jbUg2VtlQWuPS1d8`):** Do NOT rely on `torch.compile` for this hand-fused Blackwell stack. `_QwenFusedQKVSlice` (`x.data_ptr()`) causes 27 Dynamo graph breaks on Qwen3 (`6.49 ms → 19.61 ms`), Transformer steady-state is already tied (`18.45 ms` compiled vs `18.21–18.50 ms` manual `CUDAGraph` because ~95% of runtime is inside opaque custom CUDA/CUTLASS/Triton/Sage2 kernels), and `s2_20_d4` hits Dynamo CUDAGraph buffer aliasing on `delta_dbl_enc`. Only TAEF2 decode gains ~0.48 ms (`1.63 ms → 1.14 ms`). Manual `torch.cuda.CUDAGraph` replay is the preferred path.
+- **Mandatory quality guardrail:** **NEVER reduce `max_sequence_length` below `256`** (human visual review confirmed `seq=128` degrades background/scene fidelity).
+- **Mandatory multi-image evaluation suite (2 prompts per image, same seed `0`, `576×384`, guidance `1.0`, 4 full-res steps):**
+  - `inputs/blue_car_resize.jpeg` (vintage blue car): `"make the blue car black"`, `"put the blue car in a night scene"`
+  - `inputs/bird_reference.jpg` (colorful bird): `"change the color of the bird to pink"`, `"make it night time in the image"`
+  - `inputs/deadpool_reference.jpg` (Deadpool cosplayer): 2 prompts (color/outfit edit + lighting/scene edit; confirm exact wording before benchmarking)
+  - `inputs/portrait_reference.jpg` (young man portrait): `"make him wear black sunglasses"`, `"make him bald"`
+
+All new implementation, benchmarking, profiling, and optimization work must start from the upstream
 [`optimized-nvfp4-115ms`](https://github.com/Yuvrajxms09/klein4B/tree/optimized-nvfp4-115ms)
 branch of `Yuvrajxms09/klein4B`.
 
@@ -16,10 +26,12 @@ The local reference checkout is:
 
 It is intentionally ignored by this repository because it is a third-party
 research checkout. Do not vendor the reference checkout or model weights into
-this repository. The authoritative branch commit recorded during this update
-is `84148c39193883cd2a0e4403ae8801adfd4df450` (`84148c3`, updated from
-`6a90bff`). The local checkout may contain user edits; preserve them and
-inspect `git status` before using it.
+this repository. The latest pushed branch commits are:
+- `Yuvrajxms09/klein4B` (`optimized-nvfp4-115ms`): `f1ce271` (updated from `84148c3` and `6a90bff`)
+- `Yuvrajxms09/klein4b-108ms-repro` (`main`): `dedd39a`
+- `Yuvrajxms09/qwen-image-21-realtime-benchmark` (`main`): `abaab12` (+ this documentation update)
+
+The local checkout may contain user edits; preserve them and inspect `git status` before using it.
 
 This repository has a legacy Qwen-Image-2.1 name and history. Qwen Image work,
 Qwen NVFP4 quality experiments, and the FLUX.2 SpotEdit study are **historical
@@ -31,7 +43,13 @@ unless the user explicitly reopens that archived line.
 
 Read these before changing code or launching Modal:
 
-1. [`docs/FRESH_CHAT_HANDOFF.md`](docs/FRESH_CHAT_HANDOFF.md) — complete
+0. [`docs/FLUX_4STEP_FULLRES_EAGER_HANDOFF_20261225.md`](docs/FLUX_4STEP_FULLRES_EAGER_HANDOFF_20261225.md)
+   — **START HERE for the next fresh chat**: full-res 4-step eager (`~60–70 ms`
+   target, no SelfLift/low-res), multi-image eval suite, proven wins, rejected
+   ideas, roofline, code map, and gotchas.
+1. [`docs/FLUX_PROGRESSIVE_BEST_CONFIGS_UNDER_75MS.md`](docs/FLUX_PROGRESSIVE_BEST_CONFIGS_UNDER_75MS.md)
+   — saved `<75 ms` eager SelfLift presets (`52.95 ms` to `62.31 ms`, `seq=256`).
+2. [`docs/FRESH_CHAT_HANDOFF.md`](docs/FRESH_CHAT_HANDOFF.md) — earlier
    continuation context and fresh-chat protocol.
 2. [`docs/FLUX_CLEAN_BENCHMARK.md`](docs/FLUX_CLEAN_BENCHMARK.md) — exact
    branch, environment, timing contract, recorded measurements, and commands.
@@ -51,9 +69,10 @@ Read these before changing code or launching Modal:
    SelfLift PyTorch/Nsight artifacts, hashes, detailed trace evidence, and
    handoff guidance for another agent.
 9. [`docs/FLUX_PROGRESSIVE_OPTIMIZATION_RESULTS_20261225.md`](docs/FLUX_PROGRESSIVE_OPTIMIZATION_RESULTS_20261225.md)
-   — complete optimization log, custom SM120 CUDA kernels, rejected ideas,
-   visual parity checks, and verified eager (`62.31 ms` / `54.36 ms`) and
-   compiled (`51.16 ms` new / `45.29 ms` cached) SelfLift+TAEF2 results.
+   — complete optimization log (Exp 1–13), custom SM120 CUDA kernels, Qwen3
+   189→108 fusion, `SageAttention 2.2.0` vs rejected `SageAttention 3` FP4 /
+   causal `Flux2KVCache` / Step-3 reuse, visual parity checks, and verified
+   eager (`52.95 ms` / `58.65 ms` / `62.31 ms` at `seq=256`) results.
 10. The reference branch README and entry point under
     `optimization_reference/klein4B/README.md` and
     `optimization_reference/klein4B/fastest_script_115ms.py`.
@@ -92,7 +111,26 @@ Do not silently replace TAEF2 with another VAE, add SpotEdit, use Qwen Image
 2.1, or mix in the old Qwen one-step LoRA pipeline. Those are different
 workloads and invalidate the Flux clean comparison.
 
-## Authorized next optimization tracks: resolution efficiency
+## Key Proven Wins & Rejected Approaches (Do Not Re-Test)
+
+**Keep & reuse on full-res 4-step eager (`klein4B@f1ce271`):**
+- Direct CUTLASS SM120 NVFP4 dispatch (89/89 transformer, 189/189→108/108 Qwen3 linears) + static NVFP4 activation scales (`1.10×` headroom on Qwen3)
+- Custom Blackwell CUDA 13.0 extension `klein_fast` (`cuda_kernels/sm120_fast_ops.cu`): `nvfp4_amax_scales`, `fused_attention_swiglu_to_nvfp4`, `fused_adaln_to_nvfp4`, `fused_gated_residual_add`, `fused_qwen_swiglu_to_nvfp4`
+- Qwen3 QKV + Gate/Up NVFP4 weight fusion (`189 -> 108` GEMMs)
+- Pure `torch.cuda.CUDAGraph` replay wrappers for Qwen3, Transformer, and TAEF2 (`compile_graphs=False`, 0s compile)
+- `SageAttention 2.2.0` (`sm_120`, built with `CC=gcc CXX=g++`, gated to `S >= 1024`, `1.254×` faster than BF16 FA2 at `S=1984`, `cosine=0.9993`)
+- `pipe._cache_image_latent_ids = True`, `pipe._cache_timesteps = True`, stream overlap (`image_stream` launched before `prompt_stream`), zero mid-request `.cpu()` syncs, GPU uint8 postprocess
+- Optional Step-2 centered single-block residual reuse (`install_single_block_residual_reuse`, `16/20` on Step 2 only; Steps 1, 3, 4 & all double blocks 100% full)
+
+**Rejected — do NOT re-test:**
+- `max_sequence_length < 256` (`seq=128`, Exp 7): degrades background consistency (SUV replaced by bushes).
+- Causal `Flux2KVCache` (`kv_cache_mode="extract"/"cached"`, `ref_fixed_timestep=0.0`, Exp 12): standard `FLUX.2-klein-4B` ignores the reference car (requires `FLUX.2-klein-9b-kv`).
+- `SageAttention 3 Blackwell` FP4 (`sageattn3_blackwell`, Exp 13): slower than Sage2 at short sequences (`0.76×` at `S=688`, `1.067×` at `S=1984`, `cos=0.9816`).
+- Custom Triton FP8 FlashAttention (`triton_fp8_attn.py`, Exp 3A): `+2.4 to +3.1 ms` slower than BF16 FA2.
+- Step-3 single-block skipping (Exp 11B): softens logo & dims night headlights.
+- Whole-loop multi-step CUDA Graph (Exp 9): slower + internal buffer aliasing.
+
+## Authorized next optimization tracks: resolution efficiency (archived reference)
 
 The active research question is whether principled progressive-resolution
 inference, or an independent low-resolution Klein plus super-resolution path,
@@ -238,7 +276,9 @@ After a job:
   approved defaults;
 - update the active Flux clean documents before pushing.
 
-## Detached Modal job protocol
+## Detached & parallel Modal job protocol
+
+Launch **2–3 independent Modal apps in parallel** (one `modal run --detach` submission per variant/experiment) to save wall-clock time during A/B sweeps or baselines. Reuse cached `.so` builds on the shared Volume (`flux2-klein-4b-diffusers-assets` mounted at `/mnt/flux2-klein-4b-assets`), compile custom CUDA extensions in `/tmp` (never directly on FUSE Volume), and use `CC=gcc CXX=g++` if building `SageAttention`. Record each printed App ID, wait for completion notifications (do not poll in a loop), download PNGs/JSONs via `modal volume get flux2-klein-4b-diffusers-assets <remote_dir> <local_dir>/`, and stop any failing app with `modal app stop <APP_ID>` (no `--yes` flag).
 
 Long-running Modal benchmarks and visual renders must use Modal's detached
 survival flag so a local disconnect does not stop the remote App. The official
@@ -272,7 +312,7 @@ Volume before it is considered complete. Later, when results are requested,
 check App state once with `modal app list --json`, then inspect the specific
 Volume directory and retrieve `benchmark.json`; do not repeatedly stream logs.
 If a hard error occurs, stop the exact App by ID with
-`modal app stop --yes <APP_ID>`, preserve the failure log/manifest, and only
+`modal app stop <APP_ID>`, preserve the failure log/manifest, and only
 retry after a concrete code or environment change. Do not leave a failing App
 in a crash loop.
 

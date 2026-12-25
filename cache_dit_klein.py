@@ -1819,8 +1819,13 @@ def install_fused_single_block_adaln(
                     f"fused single-block AdaLN/residual validation failed: {validation_report}"
                 )
 
+    has_chained_res_adaln = hasattr(torch.ops, "klein_fast") and hasattr(
+        torch.ops.klein_fast, "fused_gated_residual_adaln_to_nvfp4"
+    )
+    transformer._klein_pending_single_res = None
+    n_single = len(single_blocks)
     patched = 0
-    for block in single_blocks:
+    for block_idx, block in enumerate(single_blocks):
         proj = getattr(block.attn, "to_qkv_mlp_proj", None)
         proc = getattr(block.attn, "processor", None)
         if (
@@ -1834,8 +1839,9 @@ def install_fused_single_block_adaln(
         ):
             continue
         orig_forward = block.forward
+        is_last_single = block_idx == n_single - 1
 
-        def _make_fused_single_forward(fallback_fn):
+        def _make_fused_single_forward(fallback_fn, b_idx: int, is_last: bool):
             def _fused_single_forward(
                 self_blk,
                 hidden_states: torch.Tensor,
@@ -1847,6 +1853,7 @@ def install_fused_single_block_adaln(
                 text_seq_len: int | None = None,
             ):
                 if image_rotary_emb is None or hidden_states.dtype != torch.bfloat16:
+                    transformer._klein_pending_single_res = None
                     return fallback_fn(
                         hidden_states=hidden_states,
                         encoder_hidden_states=encoder_hidden_states,
@@ -1863,6 +1870,7 @@ def install_fused_single_block_adaln(
                     )
                 mod_shift, mod_scale, mod_gate = Flux2Modulation.split(temb_mod, 1)[0]
                 if mod_shift.numel() != hidden_states.shape[-1]:
+                    transformer._klein_pending_single_res = None
                     return fallback_fn(
                         hidden_states=hidden_states,
                         encoder_hidden_states=None,
@@ -1875,13 +1883,27 @@ def install_fused_single_block_adaln(
                 if not hidden_states.is_contiguous():
                     hidden_states = hidden_states.contiguous()
                 p_lin = self_blk.attn.to_qkv_mlp_proj
-                block_scales, qdata = torch.ops.klein_fast.fused_adaln_to_nvfp4(
-                    hidden_states,
-                    mod_shift,
-                    mod_scale,
-                    p_lin._klein_nvfp4_inv_act_scale,
-                    float(self_blk.norm.eps),
-                )
+                pending = getattr(transformer, "_klein_pending_single_res", None)
+                if pending is not None and has_chained_res_adaln:
+                    transformer._klein_pending_single_res = None
+                    h_prev, attn_prev, gate_prev = pending
+                    hidden_states, block_scales, qdata = torch.ops.klein_fast.fused_gated_residual_adaln_to_nvfp4(
+                        h_prev,
+                        attn_prev,
+                        gate_prev,
+                        mod_shift,
+                        mod_scale,
+                        p_lin._klein_nvfp4_inv_act_scale,
+                        float(self_blk.norm.eps),
+                    )
+                else:
+                    block_scales, qdata = torch.ops.klein_fast.fused_adaln_to_nvfp4(
+                        hidden_states,
+                        mod_shift,
+                        mod_scale,
+                        p_lin._klein_nvfp4_inv_act_scale,
+                        float(self_blk.norm.eps),
+                    )
                 projected = linear_forward_nvfp4_prequantized(
                     p_lin,
                     qdata,
@@ -1900,6 +1922,19 @@ def install_fused_single_block_adaln(
                     num_ref_tokens=int(kv_kw.get("num_ref_tokens", 0)),
                     num_txt_tokens=int(kv_kw.get("num_txt_tokens", 0)),
                 )
+                reuse_mode = getattr(transformer, "_klein_reuse_mode", "full")
+                s2_rng = (getattr(transformer, "_klein_reuse_state", None) or {}).get("s2_range")
+                can_defer_record = reuse_mode == "record" and (
+                    s2_rng is None or (b_idx + 1 != s2_rng[0] and b_idx != s2_rng[1] - 1)
+                )
+                if (
+                    has_chained_res_adaln
+                    and not is_last
+                    and not split_hidden_states
+                    and (reuse_mode == "full" or can_defer_record)
+                ):
+                    transformer._klein_pending_single_res = (hidden_states, attn_output, mod_gate)
+                    return hidden_states
                 hidden_states = torch.ops.klein_fast.fused_gated_residual_add(
                     hidden_states,
                     attn_output,
@@ -1911,7 +1946,7 @@ def install_fused_single_block_adaln(
 
             return _fused_single_forward
 
-        block.forward = MethodType(_make_fused_single_forward(orig_forward), block)
+        block.forward = MethodType(_make_fused_single_forward(orig_forward, block_idx, is_last_single), block)
         patched += 1
 
     report = {"patched_blocks": patched, "validation": validation_report}
@@ -1925,35 +1960,47 @@ def install_single_block_residual_reuse(
     *,
     step2_skip: int = 0,
     step3_skip: int = 0,
+    step2_double_skip: int = 0,
+    step2_residual_scale: float = 1.0,
 ) -> dict[str, Any]:
-    """Install CUDA-Graph-safe static single-block residual reuse for low-res Steps 2 and/or 3.
+    """Install CUDA-Graph-safe static block residual reuse for Steps 2 and/or 3.
 
-    Step 1 records the centered single-block residual delta(s) into static GPU buffer(s).
-    Step 2 / Step 3 reuse those delta(s) while keeping all 5 double blocks, boundary single
-    blocks, 100% of Step 1, and 100% of high-res Step 4 untouched.
+    Step 1 records the centered block residual delta(s) into static GPU buffer(s).
+    Step 2 / Step 3 reuse those delta(s) while keeping 100% of Step 1 and Step 4 untouched.
     """
     single_blocks = list(getattr(transformer, "single_transformer_blocks", ()))
+    double_blocks = list(getattr(transformer, "transformer_blocks", ()))
     n_blocks = len(single_blocks)
-    if n_blocks == 0 or (step2_skip <= 0 and step3_skip <= 0):
-        return {"enabled": False, "step2_skip": 0, "step3_skip": 0}
+    n_double = len(double_blocks)
+    if (n_blocks == 0 and n_double == 0) or (step2_skip <= 0 and step3_skip <= 0 and step2_double_skip <= 0):
+        return {"enabled": False, "step2_skip": 0, "step3_skip": 0, "step2_double_skip": 0}
     if step2_skip > n_blocks or step3_skip > n_blocks:
         raise ValueError(f"skip counts ({step2_skip}, {step3_skip}) exceed single blocks ({n_blocks})")
+    if step2_double_skip > n_double:
+        raise ValueError(f"step2_double_skip ({step2_double_skip}) exceeds double blocks ({n_double})")
 
-    def _centered_range(skip: int) -> tuple[int, int] | None:
+    def _centered_range(total: int, skip: int) -> tuple[int, int] | None:
         if skip <= 0:
             return None
-        start = (n_blocks - skip) // 2
+        start = (total - skip) // 2
         return (start, start + skip)
 
-    s2_range = _centered_range(int(step2_skip))
-    s3_range = _centered_range(int(step3_skip))
+    s2_range = _centered_range(n_blocks, int(step2_skip))
+    s3_range = _centered_range(n_blocks, int(step3_skip))
+    # For double blocks, keep block 0 (first joint conditioning) and skip trailing/centered blocks.
+    d2_range = (n_double - int(step2_double_skip), n_double) if step2_double_skip > 0 else None
     state: dict[str, Any] = {
         "s2_range": s2_range,
         "s3_range": s3_range,
+        "d2_range": d2_range,
         "h_in_s2": None,
         "h_in_s3": None,
         "delta_s2": None,
         "delta_s3": None,
+        "dbl_img_in": None,
+        "dbl_enc_in": None,
+        "delta_dbl_img": None,
+        "delta_dbl_enc": None,
     }
     transformer._klein_reuse_state = state
     transformer._klein_reuse_mode = "full"
@@ -1964,6 +2011,54 @@ def install_single_block_residual_reuse(
             buf = torch.empty_like(ref)
             state[key] = buf
         return buf
+
+    if d2_range is not None:
+        for idx, block in enumerate(double_blocks):
+            if not (d2_range[0] <= idx < d2_range[1]):
+                continue
+            orig_dbl_fwd = block.forward
+
+            def _make_dbl_reuse_fwd(block_idx: int, inner_fwd: Callable):
+                def _dbl_reuse_fwd(
+                    self_blk,
+                    hidden_states: torch.Tensor,
+                    encoder_hidden_states: torch.Tensor,
+                    temb_mod_img: torch.Tensor,
+                    temb_mod_txt: torch.Tensor,
+                    image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+                    joint_attention_kwargs: dict[str, Any] | None = None,
+                ):
+                    mode = getattr(transformer, "_klein_reuse_mode", "full")
+                    if mode == "reuse_s2":
+                        if block_idx == d2_range[0]:
+                            return (
+                                encoder_hidden_states + state["delta_dbl_enc"],
+                                hidden_states + state["delta_dbl_img"],
+                            )
+                        return encoder_hidden_states, hidden_states
+                    if mode == "record" and block_idx == d2_range[0]:
+                        state["dbl_enc_in"] = encoder_hidden_states
+                        state["dbl_img_in"] = hidden_states
+                    enc_out, img_out = inner_fwd(
+                        hidden_states=hidden_states,
+                        encoder_hidden_states=encoder_hidden_states,
+                        temb_mod_img=temb_mod_img,
+                        temb_mod_txt=temb_mod_txt,
+                        image_rotary_emb=image_rotary_emb,
+                        joint_attention_kwargs=joint_attention_kwargs,
+                    )
+                    if mode == "record" and block_idx == d2_range[1] - 1:
+                        if step2_residual_scale != 1.0:
+                            _ensure_buf("delta_dbl_enc", enc_out).copy_((enc_out - state["dbl_enc_in"]) * step2_residual_scale)
+                            _ensure_buf("delta_dbl_img", img_out).copy_((img_out - state["dbl_img_in"]) * step2_residual_scale)
+                        else:
+                            _ensure_buf("delta_dbl_enc", enc_out).copy_(enc_out - state["dbl_enc_in"])
+                            _ensure_buf("delta_dbl_img", img_out).copy_(img_out - state["dbl_img_in"])
+                    return enc_out, img_out
+
+                return _dbl_reuse_fwd
+
+            block.forward = MethodType(_make_dbl_reuse_fwd(idx, orig_dbl_fwd), block)
 
     for idx, block in enumerate(single_blocks):
         in_s2 = s2_range is not None and s2_range[0] <= idx < s2_range[1]
@@ -2012,7 +2107,10 @@ def install_single_block_residual_reuse(
                 if mode == "record":
                     if s2_range is not None and block_idx == s2_range[1] - 1:
                         buf = _ensure_buf("delta_s2", out)
-                        buf.copy_(out - state["h_in_s2"])
+                        if step2_residual_scale != 1.0:
+                            buf.copy_((out - state["h_in_s2"]) * step2_residual_scale)
+                        else:
+                            buf.copy_(out - state["h_in_s2"])
                     if s3_range is not None and block_idx == s3_range[1] - 1:
                         buf = _ensure_buf("delta_s3", out)
                         buf.copy_(out - state["h_in_s3"])
@@ -2026,8 +2124,11 @@ def install_single_block_residual_reuse(
         "enabled": True,
         "step2_skip": int(step2_skip),
         "step3_skip": int(step3_skip),
+        "step2_double_skip": int(step2_double_skip),
+        "step2_residual_scale": float(step2_residual_scale),
         "s2_range": list(s2_range) if s2_range is not None else None,
         "s3_range": list(s3_range) if s3_range is not None else None,
+        "d2_range": list(d2_range) if d2_range is not None else None,
     }
     transformer._klein_single_reuse_report = report
     print(f"single_block_residual_reuse={json.dumps(report, sort_keys=True)}")
@@ -2142,7 +2243,23 @@ def install_fused_double_block_adaln(transformer: Any) -> dict[str, Any]:
                 ff_in = linear_forward_nvfp4_prequantized(
                     ff_lin, ff_qd, ff_bs, ff_lin._klein_nvfp4_static_output_scale, tuple(hidden_states.shape[:2])
                 )
-                ff_output = self_blk.ff.linear_out(self_blk.ff.act_fn(ff_in))
+                ff_out_lin = self_blk.ff.linear_out
+                if (
+                    getattr(ff_out_lin, "_klein_nvfp4_gemm_backend", None) == "cutlass-sm120"
+                    and not getattr(ff_out_lin, "_klein_nvfp4_dynamic_activation_scale", True)
+                    and hasattr(ff_out_lin, "_klein_nvfp4_inv_act_scale")
+                    and hasattr(ff_out_lin, "_klein_nvfp4_static_output_scale")
+                    and hasattr(torch.ops, "klein_fast")
+                    and hasattr(torch.ops.klein_fast, "fused_qwen_swiglu_to_nvfp4")
+                ):
+                    ffo_bs, ffo_qd = torch.ops.klein_fast.fused_qwen_swiglu_to_nvfp4(
+                        ff_in, ff_out_lin._klein_nvfp4_inv_act_scale
+                    )
+                    ff_output = linear_forward_nvfp4_prequantized(
+                        ff_out_lin, ffo_qd, ffo_bs, ff_out_lin._klein_nvfp4_static_output_scale, tuple(ff_in.shape[:-1])
+                    )
+                else:
+                    ff_output = ff_out_lin(self_blk.ff.act_fn(ff_in))
                 hidden_states = torch.ops.klein_fast.fused_gated_residual_add(
                     hidden_states, ff_output, gate_mlp
                 )
@@ -2165,7 +2282,27 @@ def install_fused_double_block_adaln(transformer: Any) -> dict[str, Any]:
                     cff_lin._klein_nvfp4_static_output_scale,
                     tuple(encoder_hidden_states.shape[:2]),
                 )
-                context_ff_output = self_blk.ff_context.linear_out(self_blk.ff_context.act_fn(cff_in))
+                cff_out_lin = self_blk.ff_context.linear_out
+                if (
+                    getattr(cff_out_lin, "_klein_nvfp4_gemm_backend", None) == "cutlass-sm120"
+                    and not getattr(cff_out_lin, "_klein_nvfp4_dynamic_activation_scale", True)
+                    and hasattr(cff_out_lin, "_klein_nvfp4_inv_act_scale")
+                    and hasattr(cff_out_lin, "_klein_nvfp4_static_output_scale")
+                    and hasattr(torch.ops, "klein_fast")
+                    and hasattr(torch.ops.klein_fast, "fused_qwen_swiglu_to_nvfp4")
+                ):
+                    cffo_bs, cffo_qd = torch.ops.klein_fast.fused_qwen_swiglu_to_nvfp4(
+                        cff_in, cff_out_lin._klein_nvfp4_inv_act_scale
+                    )
+                    context_ff_output = linear_forward_nvfp4_prequantized(
+                        cff_out_lin,
+                        cffo_qd,
+                        cffo_bs,
+                        cff_out_lin._klein_nvfp4_static_output_scale,
+                        tuple(cff_in.shape[:-1]),
+                    )
+                else:
+                    context_ff_output = cff_out_lin(self_blk.ff_context.act_fn(cff_in))
                 encoder_hidden_states = torch.ops.klein_fast.fused_gated_residual_add(
                     encoder_hidden_states, context_ff_output, c_gate_mlp
                 )
@@ -2506,6 +2643,108 @@ def patch_qwen_text_encoder_for_speed(
     return report
 
 
+def install_fused_qwen_rmsnorm_nvfp4(text_encoder_model: Any, *, validate: bool = True) -> dict[str, Any]:
+    """Fuse Qwen3 input_layernorm->qkv_proj and post_attention_layernorm->gate_up_proj NVFP4 quant (54 fusions)."""
+    if not (hasattr(torch.ops, "klein_fast") and hasattr(torch.ops.klein_fast, "fused_rmsnorm_to_nvfp4")):
+        return {"enabled": False, "reason": "klein_fast.fused_rmsnorm_to_nvfp4 unavailable"}
+    from cuda_kernels.sm120_nvfp4 import linear_forward_nvfp4_prequantized
+
+    patched_qkv = 0
+    patched_mlp = 0
+    val_report: dict[str, float] | None = None
+
+    for idx, layer in enumerate(getattr(text_encoder_model, "layers", ())):
+        in_ln = getattr(layer, "input_layernorm", None)
+        self_attn = getattr(layer, "self_attn", None)
+        qkv_proj = getattr(self_attn, "qkv_proj", None) if self_attn is not None else None
+        if (
+            in_ln is not None
+            and qkv_proj is not None
+            and hasattr(in_ln, "weight")
+            and getattr(qkv_proj, "_klein_nvfp4_gemm_backend", None) == "cutlass-sm120"
+            and not getattr(qkv_proj, "_klein_nvfp4_dynamic_activation_scale", True)
+            and hasattr(qkv_proj, "_klein_nvfp4_inv_act_scale")
+            and hasattr(qkv_proj, "_klein_nvfp4_static_output_scale")
+        ):
+            ln_w = in_ln.weight.detach().contiguous()
+            ln_eps = float(getattr(in_ln, "variance_epsilon", getattr(in_ln, "eps", 1e-6)))
+            if validate and val_report is None:
+                with torch.no_grad():
+                    x_test = torch.randn((1, 256, ln_w.shape[0]), device=ln_w.device, dtype=torch.bfloat16)
+                    ref_y = qkv_proj(in_ln(x_test))
+                    bs_t, qd_t = torch.ops.klein_fast.fused_rmsnorm_to_nvfp4(
+                        x_test, ln_w, qkv_proj._klein_nvfp4_inv_act_scale, ln_eps
+                    )
+                    fused_y = linear_forward_nvfp4_prequantized(
+                        qkv_proj, qd_t, bs_t, qkv_proj._klein_nvfp4_static_output_scale, (1, 256)
+                    )
+                    cos_v = float(
+                        torch.nn.functional.cosine_similarity(
+                            ref_y.float().flatten(), fused_y.float().flatten(), dim=0
+                        ).item()
+                    )
+                    val_report = {"qkv_cos": round(cos_v, 6)}
+
+            in_ln.forward = MethodType(lambda _self, x: x, in_ln)
+
+            def _make_fused_qkv_fwd(w_buf: torch.Tensor, eps_val: float):
+                def _fused_qkv_fwd(self_lin, x: torch.Tensor) -> torch.Tensor:
+                    if not x.is_contiguous():
+                        x = x.contiguous()
+                    bs, qd = torch.ops.klein_fast.fused_rmsnorm_to_nvfp4(
+                        x, w_buf, self_lin._klein_nvfp4_inv_act_scale, eps_val
+                    )
+                    return linear_forward_nvfp4_prequantized(
+                        self_lin, qd, bs, self_lin._klein_nvfp4_static_output_scale, tuple(x.shape[:-1])
+                    )
+
+                return _fused_qkv_fwd
+
+            qkv_proj.forward = MethodType(_make_fused_qkv_fwd(ln_w, ln_eps), qkv_proj)
+            patched_qkv += 1
+
+        post_ln = getattr(layer, "post_attention_layernorm", None)
+        mlp = getattr(layer, "mlp", None)
+        gu_proj = getattr(mlp, "gate_up_proj", None) if mlp is not None else None
+        if (
+            post_ln is not None
+            and gu_proj is not None
+            and hasattr(post_ln, "weight")
+            and getattr(gu_proj, "_klein_nvfp4_gemm_backend", None) == "cutlass-sm120"
+            and not getattr(gu_proj, "_klein_nvfp4_dynamic_activation_scale", True)
+            and hasattr(gu_proj, "_klein_nvfp4_inv_act_scale")
+            and hasattr(gu_proj, "_klein_nvfp4_static_output_scale")
+        ):
+            post_w = post_ln.weight.detach().contiguous()
+            post_eps = float(getattr(post_ln, "variance_epsilon", getattr(post_ln, "eps", 1e-6)))
+            post_ln.forward = MethodType(lambda _self, x: x, post_ln)
+
+            def _make_fused_gu_fwd(w_buf: torch.Tensor, eps_val: float):
+                def _fused_gu_fwd(self_lin, x: torch.Tensor) -> torch.Tensor:
+                    if not x.is_contiguous():
+                        x = x.contiguous()
+                    bs, qd = torch.ops.klein_fast.fused_rmsnorm_to_nvfp4(
+                        x, w_buf, self_lin._klein_nvfp4_inv_act_scale, eps_val
+                    )
+                    return linear_forward_nvfp4_prequantized(
+                        self_lin, qd, bs, self_lin._klein_nvfp4_static_output_scale, tuple(x.shape[:-1])
+                    )
+
+                return _fused_gu_fwd
+
+            gu_proj.forward = MethodType(_make_fused_gu_fwd(post_w, post_eps), gu_proj)
+            patched_mlp += 1
+
+    report = {
+        "enabled": True,
+        "patched_qkv_rmsnorm": patched_qkv,
+        "patched_mlp_rmsnorm": patched_mlp,
+        "validation": val_report,
+    }
+    print(f"qwen3_fused_rmsnorm_nvfp4={json.dumps(report, sort_keys=True)}")
+    return report
+
+
 def install_qwen_eager_cudagraph(text_encoder: Any) -> None:
     """Install a pure-CUDA-Graph replay wrapper for eager Qwen3 prompt encoding (no torch.compile)."""
     encoder = getattr(text_encoder, "model", text_encoder)
@@ -2561,6 +2800,8 @@ def install_qwen_eager_cudagraph(text_encoder: Any) -> None:
                     "graph": graph,
                     "static_ids": static_ids,
                     "static_mask": static_mask,
+                    "pinned_ids": torch.empty_like(input_ids_cpu, pin_memory=True),
+                    "pinned_mask": torch.empty_like(attention_mask_cpu, pin_memory=True),
                     "static_out": static_out,
                 }
                 cache[key] = entry
@@ -2571,8 +2812,10 @@ def install_qwen_eager_cudagraph(text_encoder: Any) -> None:
                 disabled["flag"] = True
                 return _run_eager(static_ids, static_mask, dtype, hidden_states_layers)
 
-        entry["static_ids"].copy_(input_ids_cpu, non_blocking=True)
-        entry["static_mask"].copy_(attention_mask_cpu, non_blocking=True)
+        entry["pinned_ids"].copy_(input_ids_cpu)
+        entry["pinned_mask"].copy_(attention_mask_cpu)
+        entry["static_ids"].copy_(entry["pinned_ids"], non_blocking=True)
+        entry["static_mask"].copy_(entry["pinned_mask"], non_blocking=True)
         entry["graph"].replay()
         return entry["static_out"].clone()
 
