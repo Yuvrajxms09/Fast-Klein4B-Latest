@@ -30,7 +30,7 @@ if Path("/root/klein4B").is_dir() and "/root/klein4B" not in sys.path:
     sys.path.insert(0, "/root/klein4B")
 
 from fullres_eager_benchmark import EVAL_SUITE, _slug, image as FULLRES_IMAGE
-from progressive_resolution_benchmark import (
+from modal_runtime import (
     HF_SECRET,
     MODEL_VOLUME,
     PREQUANTIZED_REPO_ID,
@@ -311,7 +311,7 @@ def main(
     run_tag: str = "default_eval",
     spec_json: str = "",
     preprocess_mode: str = "center_crop",
-    presets: str = "V1_57ms,V2_61ms,V3_65ms,V0_baseline_82ms",
+    presets: str = "V3_65ms",
 ) -> None:
     spec_items = json.loads(Path(spec_json).read_text(encoding="utf-8")) if spec_json else _default_spec()
     preset_list = [p.strip() for p in presets.split(",") if p.strip()]

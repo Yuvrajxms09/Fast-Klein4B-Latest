@@ -30,7 +30,7 @@ from fullres_eager_benchmark import (
     _slug,
     image as FULLRES_IMAGE,
 )
-from progressive_resolution_benchmark import (
+from modal_runtime import (
     HF_SECRET,
     MODEL_VOLUME,
     PREQUANTIZED_REPO_ID,

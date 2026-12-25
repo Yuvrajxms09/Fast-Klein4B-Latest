@@ -24,7 +24,7 @@ import modal
 if Path("/root/klein4B").is_dir() and "/root/klein4B" not in sys.path:
     sys.path.insert(0, "/root/klein4B")
 
-from progressive_resolution_benchmark import (
+from modal_runtime import (
     HF_SECRET,
     MODEL_VOLUME,
     PREQUANTIZED_REPO_ID,
