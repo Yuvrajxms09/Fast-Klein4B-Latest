@@ -1588,8 +1588,10 @@ def patch_torchao_nvfp4_linear_dispatch(
                 if valid_variants:
                     native_ms, selected_kernel_variant, max_abs = min(valid_variants)
                     native_speedup = torchao_ms / native_ms
+                # Keep a 1.15x margin for CUTLASS SM120 so startup microbench jitter never
+                # drops a linear to torch-scaled-mm and disables fused_double_block_adaln (+4ms).
                 selected_backend = "cutlass-sm120" if (
-                    native_ms is not None and native_ms <= torchao_ms * 1.02
+                    native_ms is not None and native_ms <= torchao_ms * 1.15
                 ) else "torch-scaled-mm"
                 module._klein_nvfp4_gemm_backend = selected_backend
                 shape_backend_choices[shape_key] = selected_backend
@@ -1962,6 +1964,7 @@ def install_single_block_residual_reuse(
     step3_skip: int = 0,
     step2_double_skip: int = 0,
     step2_residual_scale: float = 1.0,
+    mdd_dc_damp: float = 1.0,
 ) -> dict[str, Any]:
     """Install CUDA-Graph-safe static block residual reuse for Steps 2 and/or 3.
 
@@ -2048,12 +2051,16 @@ def install_single_block_residual_reuse(
                         joint_attention_kwargs=joint_attention_kwargs,
                     )
                     if mode == "record" and block_idx == d2_range[1] - 1:
+                        d_enc = enc_out - state["dbl_enc_in"]
+                        d_img = img_out - state["dbl_img_in"]
+                        if mdd_dc_damp != 1.0:
+                            d_img_mean = d_img.mean(dim=1, keepdim=True)
+                            d_img = (d_img - d_img_mean) + mdd_dc_damp * d_img_mean
                         if step2_residual_scale != 1.0:
-                            _ensure_buf("delta_dbl_enc", enc_out).copy_((enc_out - state["dbl_enc_in"]) * step2_residual_scale)
-                            _ensure_buf("delta_dbl_img", img_out).copy_((img_out - state["dbl_img_in"]) * step2_residual_scale)
-                        else:
-                            _ensure_buf("delta_dbl_enc", enc_out).copy_(enc_out - state["dbl_enc_in"])
-                            _ensure_buf("delta_dbl_img", img_out).copy_(img_out - state["dbl_img_in"])
+                            d_enc = d_enc * step2_residual_scale
+                            d_img = d_img * step2_residual_scale
+                        _ensure_buf("delta_dbl_enc", enc_out).copy_(d_enc)
+                        _ensure_buf("delta_dbl_img", img_out).copy_(d_img)
                     return enc_out, img_out
 
                 return _dbl_reuse_fwd
@@ -2107,10 +2114,13 @@ def install_single_block_residual_reuse(
                 if mode == "record":
                     if s2_range is not None and block_idx == s2_range[1] - 1:
                         buf = _ensure_buf("delta_s2", out)
+                        d_s2 = out - state["h_in_s2"]
+                        if mdd_dc_damp != 1.0:
+                            d_s2_mean = d_s2.mean(dim=1, keepdim=True)
+                            d_s2 = (d_s2 - d_s2_mean) + mdd_dc_damp * d_s2_mean
                         if step2_residual_scale != 1.0:
-                            buf.copy_((out - state["h_in_s2"]) * step2_residual_scale)
-                        else:
-                            buf.copy_(out - state["h_in_s2"])
+                            d_s2 = d_s2 * step2_residual_scale
+                        buf.copy_(d_s2)
                     if s3_range is not None and block_idx == s3_range[1] - 1:
                         buf = _ensure_buf("delta_s3", out)
                         buf.copy_(out - state["h_in_s3"])
@@ -2126,6 +2136,7 @@ def install_single_block_residual_reuse(
         "step3_skip": int(step3_skip),
         "step2_double_skip": int(step2_double_skip),
         "step2_residual_scale": float(step2_residual_scale),
+        "mdd_dc_damp": float(mdd_dc_damp),
         "s2_range": list(s2_range) if s2_range is not None else None,
         "s3_range": list(s3_range) if s3_range is not None else None,
         "d2_range": list(d2_range) if d2_range is not None else None,

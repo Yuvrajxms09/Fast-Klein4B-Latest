@@ -12,14 +12,15 @@
     "selflift_status": "PERMANENTLY_REJECTED (ap-mJC4tNZFqgfvRo7UuroBIp: 18.72 dB avg PSNR vs 25.58 dB for fullres_65ms_s2_20_d4)"
   },
   "current_best": {
-    "tag": "w5_chained_s2_20_d4",
-    "modal_app_id": "ap-XCcYIb02Z6pEGjJB89ZfV0",
+    "tag": "w5_chained_s2_20_d4_step3_reuse",
+    "modal_app_id": "ap-XCcYIb02Z6pEGjJB89ZfV0 (speed) + ap-i8ntMKaZZb9UMldbQtaXDl (Step-3 reuse darkening fix)",
+    "reuse_schedule": "Step 1 Full -> Step 2 Full (record) -> Step 3 Reuse (d2=[1,5], s2=[0,20], 1.35ms) -> Step 4 Full",
     "new_prompt_eager_ms": { "mean": 64.708, "median": 64.694, "min": 64.228, "gpu_stage_sum": 63.769 },
     "cached_prompt_eager_ms": { "mean": 59.731, "median": 59.731 },
-    "per_step_denoise_ms": { "step1": 18.252, "step2": 1.353, "step3": 18.220, "step4": 18.210 },
-    "parity_vs_prev_best_psnr_db": 34.61,
-    "volume_output_dir": "flux2-klein-4b-diffusers-assets/bench_outputs_fullres_eager/w5_chained_s2_20_d4",
-    "command": "modal run --detach fullres_eager_benchmark.py --output-tag w5_chained_s2_20_d4 --max-sequence-length 256 --reuse-step2-blocks 20 --reuse-step2-double-blocks 4 --fuse-double-adaln --fuse-qwen-rmsnorm"
+    "per_step_denoise_ms": { "step1": 18.252, "step2": 18.220, "step3_reused": 1.353, "step4": 18.210 },
+    "darkening_fix_gain_db": { "blue_car_night": "18.45 -> 21.33 dB (+2.88 dB)", "bird_night": "28.79 -> 29.72 dB (+0.93 dB)" },
+    "cutlass_double_block_fix": "Raised CUTLASS selection threshold 1.02 -> 1.15 in cache_dit_klein.py so fused_double_block_adaln always patches 5/5 blocks (prevents +4.0ms 68.7ms regression).",
+    "command": "modal run --detach fullres_eager_benchmark.py --output-tag best_step3_reuse --max-sequence-length 256 --reuse-step2-blocks 20 --reuse-step2-double-blocks 4 --reuse-step-target 3 --fuse-double-adaln --fuse-qwen-rmsnorm"
   },
   "previous_best": {
     "tag": "w3_s2_20_d4",

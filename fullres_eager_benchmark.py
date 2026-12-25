@@ -135,6 +135,8 @@ def _run_fullres_4step_request(
     overlap_preparation: bool = True,
     max_sequence_length: int = 256,
     stage_timings: dict[str, float] | None = None,
+    reuse_step_target: int = 3,
+    fbcache_gate_thresh: float = 0.0,
 ) -> tuple[Any, dict[str, Any]]:
     import torch
     from PIL import Image
@@ -213,18 +215,27 @@ def _run_fullres_4step_request(
         reuse_state = getattr(pipe.transformer, "_klein_reuse_state", None)
         _mark("setup_before_loop")
 
+        fbcache_skip_step2 = True
+        fbcache_metric: float | None = None
         for step_index in range(num_inference_steps):
             if reuse_state is not None:
-                if step_index == 0:
-                    pipe.transformer._klein_reuse_mode = "record"
-                elif step_index == 1 and (
-                    reuse_state.get("s2_range") is not None or reuse_state.get("d2_range") is not None
-                ):
-                    pipe.transformer._klein_reuse_mode = "reuse_s2"
-                elif step_index == 2 and reuse_state.get("s3_range") is not None:
-                    pipe.transformer._klein_reuse_mode = "reuse_s3"
+                has_s2 = reuse_state.get("s2_range") is not None or reuse_state.get("d2_range") is not None
+                if reuse_step_target == 3 and has_s2:
+                    if step_index == 1:
+                        pipe.transformer._klein_reuse_mode = "record"
+                    elif step_index == 2:
+                        pipe.transformer._klein_reuse_mode = "reuse_s2"
+                    else:
+                        pipe.transformer._klein_reuse_mode = "full"
                 else:
-                    pipe.transformer._klein_reuse_mode = "full"
+                    if step_index == 0:
+                        pipe.transformer._klein_reuse_mode = "record"
+                    elif step_index == 1 and has_s2 and fbcache_skip_step2:
+                        pipe.transformer._klein_reuse_mode = "reuse_s2"
+                    elif step_index == 2 and reuse_state.get("s3_range") is not None:
+                        pipe.transformer._klein_reuse_mode = "reuse_s3"
+                    else:
+                        pipe.transformer._klein_reuse_mode = "full"
 
             pipe._current_timestep = timesteps[step_index]
             noise_prediction, _ = _denoise_one(
@@ -237,6 +248,12 @@ def _run_fullres_4step_request(
                 text_ids=text_ids,
                 timestep=timesteps[step_index],
             )
+            if step_index == 0 and fbcache_gate_thresh > 0.0:
+                np_f = noise_prediction.float()
+                fbcache_metric = float(
+                    (np_f.mean(dim=1).abs().mean() / np_f.abs().mean().clamp_min(1e-6)).item()
+                )
+                fbcache_skip_step2 = fbcache_metric < fbcache_gate_thresh
             latents = pipe.scheduler.step(
                 noise_prediction,
                 timesteps[step_index],
@@ -281,6 +298,8 @@ def _run_fullres_4step_request(
         "resolution": [height, width],
         "num_inference_steps": num_inference_steps,
         "max_sequence_length": max_sequence_length,
+        "fbcache_metric": fbcache_metric,
+        "fbcache_skip_step2": fbcache_skip_step2,
     }
 
 
@@ -312,6 +331,9 @@ def run_fullres_eager_eval(
     reuse_step2_blocks: int = 0,
     reuse_step2_double_blocks: int = 0,
     step2_residual_scale: float = 1.0,
+    mdd_dc_damp: float = 1.0,
+    reuse_step_target: int = 3,
+    fbcache_gate_thresh: float = 0.0,
     fuse_double_adaln: bool = False,
     fuse_qwen_rmsnorm: bool = False,
     compile_graphs: bool = False,
@@ -518,6 +540,7 @@ def run_fullres_eager_eval(
             step3_skip=0,
             step2_double_skip=reuse_step2_double_blocks,
             step2_residual_scale=step2_residual_scale,
+            mdd_dc_damp=mdd_dc_damp,
         )
 
     if compile_graphs:
@@ -572,6 +595,8 @@ def run_fullres_eager_eval(
                 guidance_scale=guidance_scale,
                 overlap_preparation=profile["overlap_preparation"],
                 max_sequence_length=max_sequence_length,
+                reuse_step_target=reuse_step_target,
+                fbcache_gate_thresh=fbcache_gate_thresh,
             ),
         )
         warmup_ms.append(w_wall)
@@ -613,6 +638,8 @@ def run_fullres_eager_eval(
                     guidance_scale=guidance_scale,
                     overlap_preparation=profile["overlap_preparation"],
                     max_sequence_length=max_sequence_length,
+                    reuse_step_target=reuse_step_target,
+                    fbcache_gate_thresh=fbcache_gate_thresh,
                 )
             out_img, meta, w_ms, c_ms = _timed_call(torch, _do_req)
             fname = f"{sample_idx:02d}_{img_key}_{_slug(prompt)}.png"
@@ -627,10 +654,17 @@ def run_fullres_eager_eval(
                     "filename": fname,
                     "wall_ms": round(w_ms, 3),
                     "cuda_ms": round(c_ms, 3),
+                    "fbcache_metric": meta.get("fbcache_metric"),
+                    "fbcache_skip_step2": meta.get("fbcache_skip_step2"),
                 }
             )
+            extra = (
+                f" fb_m={meta['fbcache_metric']:.4f} skip_s2={meta['fbcache_skip_step2']}"
+                if meta.get("fbcache_metric") is not None
+                else ""
+            )
             print(
-                f"[{sample_idx:02d}/08] {img_key:8s} wall={w_ms:.3f} ms cuda={c_ms:.3f} ms | {prompt}"
+                f"[{sample_idx:02d}/08] {img_key:8s} wall={w_ms:.3f} ms cuda={c_ms:.3f} ms{extra} | {prompt}"
             )
 
     # Measure 4 cached-prompt samples (optional).
@@ -770,6 +804,9 @@ def main(
     reuse_step2_blocks: int = 0,
     reuse_step2_double_blocks: int = 0,
     step2_residual_scale: float = 1.0,
+    mdd_dc_damp: float = 1.0,
+    reuse_step_target: int = 3,
+    fbcache_gate_thresh: float = 0.0,
     fuse_double_adaln: bool = False,
     fuse_qwen_rmsnorm: bool = False,
     use_sage_attention: bool = True,
@@ -785,6 +822,9 @@ def main(
         reuse_step2_blocks=reuse_step2_blocks,
         reuse_step2_double_blocks=reuse_step2_double_blocks,
         step2_residual_scale=step2_residual_scale,
+        mdd_dc_damp=mdd_dc_damp,
+        reuse_step_target=reuse_step_target,
+        fbcache_gate_thresh=fbcache_gate_thresh,
         fuse_double_adaln=fuse_double_adaln,
         fuse_qwen_rmsnorm=fuse_qwen_rmsnorm,
         use_sage_attention=use_sage_attention,
