@@ -6,20 +6,26 @@ Full-resolution (`576×384`) **4-step eager** inference stack for FLUX.2 Klein 4
 
 ## 1. Run & Verify the ~65 ms Result End-to-End
 
-Timed requests measure **uncached new-prompt end-to-end wall latency** (`576×384`, 4 steps, `guidance_scale=1.0`, `seed=0`, `max_sequence_length=256`, `compile_graphs=False`), covering Qwen3 prompt encoding, TAEF2 image encoding, 4 denoiser/scheduler steps, TAEF2 decoding, and PIL output.
+Measurements report **overall end-to-end inference time** for a new uncached prompt (`576×384`, 4 steps, `compile_graphs=False`), including text encoding, image encoding, denoising, and image decoding.
 
 ### Option A: Modal (`RTX-PRO-6000`)
 
 #### Shared Team Workspace (Already Provisioned & Deployed)
-If you are using the shared team Modal workspace (`support-13279`), `huggingface-secret`, `flux2-klein-4b-diffusers-assets` (model weights + cached SM120 `.so` builds), and the deployed app **`klein4b-4presets-eval-runner`** (`run_preset_eval`, scales to 0 when idle) are already set up. You can invoke the deployed function directly from Python without cloning or building:
+If you are using the shared team Modal workspace (`support-13279`), the secrets, model weights, and deployed app **`klein4b-4presets-eval-runner`** (`run_preset_eval`, scales to 0 when idle) are already set up. You can run inference directly from Python without cloning the repo:
 
 ```python
 import modal
-from eval_4presets_runner import _default_spec  # or pass your own [{"image_key", "image_path", "prompt"}]
 
+spec = [
+    {
+        "image_key": "blue_car",
+        "image_path": "/root/eval_inputs/blue_car_resize.jpeg",
+        "prompt": "make the blue car black",
+    },
+]
 fn = modal.Function.from_name("klein4b-4presets-eval-runner", "run_preset_eval")
-result = fn.remote("V3_65ms", "team_verify", _default_spec())
-print(result["wall_summary_ms"])
+result = fn.remote("V3_65ms", "team_verify", spec)
+print(f"Inference time: {result['wall_summary_ms']['mean']:.2f} ms")
 ```
 
 #### Fresh Modal Setup (Separate Workspace)
