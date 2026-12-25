@@ -206,6 +206,24 @@ Locked in for multi-image user evaluation batches via `modal run --detach eval_4
 | **`V3_65ms`** | `fix2_step3_reuse` | **~64.71 ms** | Step 1 Full · Step 2 **100% Full** · Step 3 Reused (`1.35 ms`) · Step 4 **100% Full** | **V3 — Highest-quality fast tier** (night-scene darkening solved) |
 | **`V0_baseline_82ms`** | `w5_chained_full4step` | **82.25 ms** | Steps 1, 2, 3, 4 **100% Full** (0 skipped) | **V0 — Zero-skip highest-quality reference** |
 
+---
+
+## 13. Wave 9 — 7-Image × 29-Prompt Production Evaluation (`ap-idX4FQvlo6k26HQb7kLprP`) & Final Candidate Decision
+
+Evaluated all 4 presets across 7 diverse images × 29 prompts (Taj Mahal, Berlin Brandenburg Gate, Football Match, Motorcycle Race, RDJ Selected, RDJ with Josh Brolin, Blue Car) on Modal `RTX-PRO-6000` (`eval_4presets_runner.py`, `center_crop` ComfyUI preprocessing):
+
+| Preset | 29-Prompt Mean / Median / Min | Avg PSNR vs `V0` (29 prompts) | Production Status |
+| :--- | ---: | ---: | :--- |
+| **`V0_baseline_82ms`** | **81.69 / 81.48 / 81.39 ms** | Reference | Zero-skip reference |
+| **`V3_65ms`** | **65.89 / 65.55 / 65.45 ms** | **25.46 dB** | **TOP CANDIDATE** (clearest faces, full darkening fix) |
+| **`V2_61ms`** | **61.40 / 60.74 / 60.59 ms** | **23.32 dB** | **TOP CANDIDATE** (Step 4 100% untouched, sharpest `<62 ms`) |
+| **`V1_57ms`** | 58.75 / 58.71 / 58.15 ms | 21.75 dB | **REJECTED** (distorted/soft faces, blurry edits, weaker physics/shapes) |
+
+### Decision
+- **`V2_61ms` and `V3_65ms` are the top two production candidates** (final winner to be selected between them).
+- **`V1_57ms` and all `<60 ms` step-skipping configs (`c3`, `c4`, `c5`, `c6`) are permanently rejected for production** because skipping Step 4 blocks (`>=10%`) degrades facial clarity (especially distant faces like RDJ & Josh Brolin), blurs fine edits, and weakens physical/shape coherence.
+
+
 
 
 

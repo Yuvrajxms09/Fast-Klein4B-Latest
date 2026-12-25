@@ -53,6 +53,7 @@ PRESET_DEFS: dict[str, tuple[int, int, bool]] = {
     "V2_61ms": (6, 0, True),
     "V3_65ms": (0, 0, True),
     "V0_baseline_82ms": (0, 0, False),
+    "prev_best_step2_65ms": (20, 4, False),
 }
 
 
@@ -214,6 +215,15 @@ def run_preset_eval(
 
     if reuse_step3:
         _install_multistep_reuse(pipe.transformer, s2_skip=s2_skip, s4_skip=s4_skip)
+    elif s2_skip > 0:
+        from cache_dit_klein import install_single_block_residual_reuse
+
+        install_single_block_residual_reuse(
+            pipe.transformer,
+            step2_skip=s2_skip,
+            step3_skip=0,
+            step2_double_skip=s4_skip,
+        )
     else:
         pipe.transformer._klein_reuse_mode = "full"
 
@@ -238,6 +248,7 @@ def run_preset_eval(
             overlap_preparation=True,
             max_sequence_length=256,
             stage_timings=st,
+            reuse_step_target=2,
         )
 
     for w in range(3):

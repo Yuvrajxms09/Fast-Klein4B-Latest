@@ -63,10 +63,11 @@
   },
   "official_4_presets_runner": {
     "script": "eval_4presets_runner.py",
-    "command": "modal run --detach eval_4presets_runner.py --run-tag <tag> [--spec-json <spec.json>]",
-    "V1_57ms": { "config": "c2_s2_8_s4_2", "mean_ms": 57.65, "role": "V1 fastest best speed/quality balance" },
-    "V2_61ms": { "config": "c1_s2_6_s4_0", "mean_ms": 60.94, "role": "V2 Step-4-untouched ~61ms balance" },
-    "V3_65ms": { "config": "fix2_step3_reuse", "mean_ms": 64.71, "role": "V3 highest-quality fast tier" },
-    "V0_baseline_82ms": { "config": "w5_chained_full4step", "mean_ms": 82.25, "role": "V0 zero-skip highest-quality reference" }
+    "eval_29prompts_modal_app_id": "ap-idX4FQvlo6k26HQb7kLprP",
+    "top_production_candidates": ["V2_61ms", "V3_65ms"],
+    "V3_65ms": { "config": "fix2_step3_reuse", "mean_ms_29p": 65.89, "median_ms_29p": 65.55, "avg_psnr_29p": 25.46, "status": "TOP_CANDIDATE (clearest faces, full darkening fix)" },
+    "V2_61ms": { "config": "c1_s2_6_s4_0", "mean_ms_29p": 61.40, "median_ms_29p": 60.74, "avg_psnr_29p": 23.32, "status": "TOP_CANDIDATE (Step 4 untouched)" },
+    "V1_57ms": { "config": "c2_s2_8_s4_2", "mean_ms_29p": 58.75, "median_ms_29p": 58.71, "avg_psnr_29p": 21.75, "status": "REJECTED (distorted/blurry faces, weaker physics/shapes)" },
+    "V0_baseline_82ms": { "config": "w5_chained_full4step", "mean_ms_29p": 81.69, "median_ms_29p": 81.48, "status": "Zero-skip highest-quality reference" }
   }
 }
