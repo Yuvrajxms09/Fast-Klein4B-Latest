@@ -2,17 +2,24 @@
 
 ## Active project scope
 
-This repository is the active public repro for **FLUX.2 Klein 4B (“Flux
-clean”)** inference on an NVIDIA RTX PRO 6000 Blackwell GPU. All new
-implementation, benchmarking, profiling, and optimization work must stay in
-this repository and preserve its vendored dependency snapshots. The upstream
+The active project is **FLUX.2 Klein 4B (“Flux clean”)** inference on an
+NVIDIA RTX PRO 6000 Blackwell GPU. All new implementation, benchmarking,
+profiling, and optimization work must start from the upstream
 [`optimized-nvfp4-115ms`](https://github.com/Yuvrajxms09/klein4B/tree/optimized-nvfp4-115ms)
-branch of `Yuvrajxms09/klein4B` is the upstream source baseline. The recorded
-base commit is `6a90bff0751deb15e2a63536f7fe7ce6e4f02abb` (`6a90bff`). Do not
-vendor model weights, credentials, Modal Volumes, or binary profiler databases.
-The vendored `vendor/diffusers`, `vendor/ao`, and `vendor/Model-Optimizer`
-trees are intentional reproducibility inputs; update them only with an exact
-source revision and provenance note.
+branch of `Yuvrajxms09/klein4B`.
+
+The local reference checkout is:
+
+```text
+/Users/yuvraj/Desktop/qwen_realtime/qwen-image-21-realtime-benchmark/optimization_reference/klein4B
+```
+
+It is intentionally ignored by this repository because it is a third-party
+research checkout. Do not vendor the reference checkout or model weights into
+this repository. The authoritative branch commit recorded during this update
+is `84148c39193883cd2a0e4403ae8801adfd4df450` (`84148c3`, updated from
+`6a90bff`). The local checkout may contain user edits; preserve them and
+inspect `git status` before using it.
 
 This repository has a legacy Qwen-Image-2.1 name and history. Qwen Image work,
 Qwen NVFP4 quality experiments, and the FLUX.2 SpotEdit study are **historical
@@ -39,9 +46,17 @@ Read these before changing code or launching Modal:
 7. [`docs/FLUX_CLEAN_PROFILING_RUN_20261224.md`](docs/FLUX_CLEAN_PROFILING_RUN_20261224.md)
    — exact completed profiler Apps, artifact paths, checksums, failure history,
    and local Downloads handoff. This is an inventory, not profiler analysis.
-8. This repository's `README.md`, `modal_bench_inference_nvfp4.py`,
-   `klein_pipeline.py`, `cache_dit_klein.py`, `taef2_vae.py`, and the vendored
-   dependency provenance files.
+8. [`docs/FLUX_PROGRESSIVE_AGENT_HANDOFF_20261225.md`](docs/FLUX_PROGRESSIVE_AGENT_HANDOFF_20261225.md)
+   — current progressive code map, top-two candidate contract, recent eager
+   SelfLift PyTorch/Nsight artifacts, hashes, detailed trace evidence, and
+   handoff guidance for another agent.
+9. [`docs/FLUX_PROGRESSIVE_OPTIMIZATION_RESULTS_20261225.md`](docs/FLUX_PROGRESSIVE_OPTIMIZATION_RESULTS_20261225.md)
+   — complete optimization log, custom SM120 CUDA kernels, rejected ideas,
+   visual parity checks, and verified eager (`62.31 ms` / `54.36 ms`) and
+   compiled (`51.16 ms` new / `45.29 ms` cached) SelfLift+TAEF2 results.
+10. The reference branch README and entry point under
+    `optimization_reference/klein4B/README.md` and
+    `optimization_reference/klein4B/fastest_script_115ms.py`.
 
 The older Qwen/SpotEdit documents under `docs/` retain provenance only. Each
 must be read as an archive notice, not as an active instruction set.
@@ -54,27 +69,24 @@ branch uses:
 
 - `black-forest-labs/FLUX.2-klein-4B`;
 - Torch `2.11.0` from the CUDA 13.0 wheel index;
-- vendored TorchAO at revision
-  `5f2baf9d575cf732362594c998c399902942531f`, with dynamic W4A4 NVFP4
-  weights/activations;
+- TorchAO `0.17.0` with dynamic W4A4 NVFP4 weights/activations;
 - MSLK CUDA `1.1.0`;
 - the branch's Transformers revision;
 - TAEF2 for image encode/decode, with channels-last layout;
 - the first 27 Qwen decoder layers, because Klein consumes hidden states 9,
   18, and 27;
-- 109 baseline transformer NVFP4 linears, reduced to 89 active fused linears in
-  the `cutlass-final` topology, and 189 NVFP4 Qwen linear layers;
+- 109 NVFP4 transformer linear layers and 189 NVFP4 Qwen linear layers;
 - native attention;
 - `torch.compile` with static shapes and the branch's documented
   `max-autotune` / `max-autotune-no-cudagraphs` boundaries;
 - Inductor 1x1-convolution-as-matmul and coordinate-descent tuning settings;
 - prompt caching for repeated prompts.
 
-The supported entry points in this repro are:
+There are two supported branch entry points:
 
-- `modal_bench_inference_nvfp4.py`: the full-resolution reference benchmark;
-- `progressive_resolution_benchmark.py`: the four-step progressive DCT and
-  SelfLift benchmark.
+- `fastest_script_115ms.py`: quantizes weights during container startup;
+- `fastest_script_prequantized_nvfp4.py`: loads the validated pre-quantized
+  artifact and avoids startup weight quantization.
 
 Do not silently replace TAEF2 with another VAE, add SpotEdit, use Qwen Image
 2.1, or mix in the old Qwen one-step LoRA pipeline. Those are different
@@ -119,30 +131,42 @@ and a clean benchmark manifest on RTX PRO 6000.
 
 ## Current progressive benchmark state
 
-The first four-step progressive implementation and its post-repair compiled
-benchmark are complete. The current measured candidates are DCT rewind + TAEF2
-and SelfLift-zero + TAEF2, both using three 288x192 denoiser forwards followed
-by one 576x384 forward. The current `cutlass-final` results are:
+The four-step progressive SelfLift-zero + TAEF2 optimization pass (2026-12-25,
+`klein4B` commit `84148c3`) achieved both the clean eager (`<=100 ms`) and
+compiled steady-state (`~50 ms`) targets on RTX PRO 6000. Full experiment
+tables, App IDs, Volume paths, and visual parity checks are recorded in
+[`docs/FLUX_PROGRESSIVE_OPTIMIZATION_RESULTS_20261225.md`](docs/FLUX_PROGRESSIVE_OPTIMIZATION_RESULTS_20261225.md).
 
-| method | progressive new mean / median / p95 | full-resolution control new mean / median / p95 |
-| --- | ---: | ---: |
-| DCT rewind + TAEF2 | 87.23 / 86.55 / 90.60 ms | 107.54 / 107.48 / 109.07 ms |
-| SelfLift-zero + TAEF2 | 87.78 / 87.65 / 89.89 ms | 106.42 / 106.50 / 107.16 ms |
+### Verified 2026-12-25 SelfLift-zero + TAEF2 Results (`cutlass-final`, RTX PRO 6000)
+
+| Mode / Configuration | New Prompt Mean / Median / p95 | Cached Prompt Mean / Median / p95 | Notes |
+| --- | ---: | ---: | --- |
+| Eager baseline (`512` tok, full-res ref) | 137.27 / 137.22 / 137.54 ms | 98.88 / 99.01 / 100.88 ms | Untouched `cutlass-final` |
+| Eager Exp 5 (`512` tok, full-res ref, static NVFP4 scales + fused Blackwell FP4 SwiGLU + CUDA Graphs) | **88.42 / 88.39 / 88.65 ms** | **77.04 / 76.93 / 77.24 ms** | Exact contract, 0s compile |
+| **Eager Exp 7B — Approved Best Speed/Quality Balance** (`seq=256`, low-res ref steps 1–3, full-res step 4 + SelfLift) | **62.31 / 62.45 / 62.59 ms** | **53.60 / 53.73 / 53.88 ms** | **Approved default balance**: preserves full scene & background SUV, 0s compile |
+| Eager Exp 7 (`seq=128`, low-res ref steps 1–3, rejected quality floor) | 54.36 / 54.18 / 54.76 ms | 45.99 / 45.86 / 46.24 ms | **Do not use `<256`**: degrades background preservation (e.g., SUV replaced by bushes on prompt 1) |
+| Compiled baseline (`512` tok, full-res ref, historical) | 87.78 / 87.65 / 89.89 ms | 75.23 / 75.11 / 75.72 ms | Historical pre-optimization row |
+| Compiled Exp 7 (`seq=128`, low-res ref steps 1–3, historical speed-only datapoint) | 51.16 / 51.02 / 53.23 ms (min 49.39 ms) | 45.29 / 45.27 / 46.61 ms (min 43.88 ms) | Speed ceiling only; do not drop below `seq=256` in future runs |
+| DCT rewind + TAEF2 (deferred, historical) | 87.23 / 86.55 / 90.60 ms | 74.60 / 74.59 / 74.93 ms | Deferred until SelfLift finalized |
+
+**Prompt sequence length guardrail (mandatory for all future runs):** Human visual
+review confirmed that `max_sequence_length=256` (**62.31 ms eager / 53.60 ms
+cached**) is the approved best speed/quality balance. **Never reduce
+`max_sequence_length` below `256`** (e.g., `128`), as shorter sequence lengths
+degrade background/scene consistency. Keep `max_sequence_length >= 256` in all
+future experiments and production configs.
 
 These are experimental progressive results, not a replacement for the
 reference branch's recorded 114.07/102.15 ms result and not a reproduction
 claim for the separate reference 105.864 ms full-resolution CUTLASS result.
-The benchmark verified compiled text/transformer/TAEF2 paths, 89/89 CUTLASS
-SM120 NVFP4 linears, fused QKV packing, preparation overlap, native attention,
-and disabled Cache-DiT/denoiser-step reuse. SelfLift+TAEF2 is explicitly a
-VAE-contract approximation; native-VAE SelfLift remains a separate
-reference-compatible path.
+SelfLift+TAEF2 is explicitly a VAE-contract approximation; native-VAE SelfLift
+remains a separate reference-compatible path.
 
 The full-resolution control is the ordinary compiled four-step path at
 576x384 for all four denoiser forwards. It does not use low-resolution
 denoising, DCT rewind, or SelfLift. Do not change the four-step contract or
-promote either method to a production default without a same-seed quality
-comparison and a saved manifest.
+promote any approximate/short-sequence setting to a production default without
+a same-seed quality comparison and a saved manifest.
 
 ## Benchmark contract
 
@@ -189,8 +213,8 @@ control before promoting an optimization.
 Before a new job:
 
 1. Read the active handoff and benchmark contract.
-2. Run `git status --short --branch` in this repository. Preserve unrelated
-   user changes and inspect any vendored-source diff before changing it.
+2. Run `git status --short --branch` in both this repository and the local
+   reference checkout. Preserve unrelated user changes.
 3. State one changed variable, the expected artifact location, and the failure
    stopping condition.
 4. Verify the Modal image, GPU, model paths, branch commit, and package pins
@@ -226,7 +250,7 @@ Use one independent submission per experiment. Do not chain DCT and SelfLift
 inside one Python job or one long-lived function call:
 
 ```bash
-cd /path/to/klein4b-108ms-repro
+cd optimization_reference/klein4B
 
 modal run --detach progressive_resolution_benchmark.py \
   --mode dct_rewind --optimization-profile cutlass-final
@@ -281,10 +305,10 @@ reference results, archived Qwen/SpotEdit work, and the next authorized step.
 
 ## Data and repository boundaries
 
-- Keep model weights, Modal Volumes, and profiler databases outside Git. The
-  vendored dependency snapshots in this repository are allowed and must retain
-  their exact provenance revisions. Keep HF tokens, Modal credentials, and
-  local environment files out of Git as well.
+- Keep model weights, LoRAs, Modal Volumes, HF tokens, Modal credentials,
+  profiler databases, and local environment files out of Git.
+- Keep the ignored `optimization_reference/` checkouts as references; link to
+  their upstream repositories and exact commits instead of vendoring them.
 - Never print `HF_TOKEN`, Modal proxy credentials, or full environment dumps.
 - Use English only in user-facing documentation and responses. Do not mix
   Hindi, Hinglish, or other languages unless explicitly requested.

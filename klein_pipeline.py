@@ -274,7 +274,6 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
         device: torch.device | None = None,
         max_sequence_length: int = 512,
         hidden_states_layers: list[int] = (9, 18, 27),
-        skip_lm_head: bool = True,
     ):
         dtype = text_encoder.dtype if dtype is None else dtype
         device = text_encoder.device if device is None else device
@@ -303,16 +302,18 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
             all_input_ids.append(inputs["input_ids"])
             all_attention_masks.append(inputs["attention_mask"])
 
-        input_ids = torch.cat(all_input_ids, dim=0).to(device)
-        attention_mask = torch.cat(all_attention_masks, dim=0).to(device)
+        input_ids = torch.cat(all_input_ids, dim=0)
+        attention_mask = torch.cat(all_attention_masks, dim=0)
+        cg_fn = getattr(text_encoder, "_klein_eager_cudagraph_fn", None)
+        if cg_fn is not None:
+            return cg_fn(input_ids, attention_mask, dtype=dtype, hidden_states_layers=hidden_states_layers)
 
-        # Klein consumes intermediate decoder states only. The benchmark can
-        # call the full causal LM to reproduce its unoptimized reference path.
-        encoder = (
-            getattr(text_encoder, "model", text_encoder)
-            if skip_lm_head
-            else text_encoder
-        )
+        input_ids = input_ids.to(device)
+        attention_mask = attention_mask.to(device)
+
+        # Klein consumes intermediate decoder states only. Calling the base
+        # model avoids the unused causal-LM vocabulary projection.
+        encoder = getattr(text_encoder, "model", text_encoder)
         output = encoder(
             input_ids=input_ids,
             attention_mask=attention_mask,
@@ -531,7 +532,6 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
                 device=device,
                 max_sequence_length=max_sequence_length,
                 hidden_states_layers=text_encoder_out_layers,
-                skip_lm_head=getattr(self, "_skip_qwen_lm_head", True),
             )
 
         batch_size, seq_len, _ = prompt_embeds.shape
@@ -645,6 +645,8 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
                 try:
                     image_latent = self._vae_encode_fn(image=image, generator=generator)
                 except Exception:
+                    if getattr(self, "_spotedit_fail_on_compile_error", False):
+                        raise
                     logger.warning("vae encoder compiled path failed, fallback to eager")
                     self._vae_encode_fn = None
                     # A failed CUDA Graph replay can leave graph-owned cached

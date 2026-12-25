@@ -13,6 +13,7 @@ from typing import Any
 
 import torch
 import torch.nn.functional as F
+from PIL import Image
 from diffusers.utils.torch_utils import randn_tensor
 
 
@@ -260,11 +261,12 @@ def _prepare_prompt_and_condition(
     generator: torch.Generator,
     device: torch.device,
     overlap_preparation: bool,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Prepare prompt and full-resolution image conditioning, optionally in parallel."""
-    if not overlap_preparation:
-        prompt_embeds, text_ids = pipe.encode_prompt(prompt=prompt, device=device)
-        condition_image_latents, condition_image_ids = pipe.prepare_image_latents(
+    low_image: torch.Tensor | None = None,
+    max_sequence_length: int = 512,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+    """Prepare prompt and image conditioning, optionally overlapping streams."""
+    def _encode_images():
+        cond_latents, cond_ids = pipe.prepare_image_latents(
             images=[full_image],
             batch_size=1,
             generator=generator,
@@ -272,11 +274,28 @@ def _prepare_prompt_and_condition(
             dtype=pipe.vae.dtype,
             non_blocking_h2d=True,
         )
-        return prompt_embeds, text_ids, condition_image_latents, condition_image_ids
+        low_cond_latents, low_cond_ids = None, None
+        if low_image is not None:
+            low_cond_latents, low_cond_ids = pipe.prepare_image_latents(
+                images=[low_image],
+                batch_size=1,
+                generator=generator,
+                device=device,
+                dtype=pipe.vae.dtype,
+                non_blocking_h2d=True,
+            )
+        return cond_latents, cond_ids, low_cond_latents, low_cond_ids
+
+    if not overlap_preparation:
+        prompt_embeds, text_ids = pipe.encode_prompt(
+            prompt=prompt, device=device, max_sequence_length=max_sequence_length
+        )
+        cond_latents, cond_ids, low_cond_latents, low_cond_ids = _encode_images()
+        return prompt_embeds, text_ids, cond_latents, cond_ids, low_cond_latents, low_cond_ids
 
     # This mirrors the reference benchmark's preparation overlap: prompt
-    # encoding and the one full-resolution reference-image VAE encode run on
-    # separate streams, then the denoising stream waits on both events.
+    # encoding and reference-image VAE encode(s) run on separate streams,
+    # then the denoising stream waits on both events.
     prompt_stream = getattr(pipe, "_progressive_prompt_stream", None)
     image_stream = getattr(pipe, "_progressive_image_stream", None)
     if prompt_stream is None or image_stream is None:
@@ -293,23 +312,20 @@ def _prepare_prompt_and_condition(
     prompt_stream.wait_event(preparation_start)
     image_stream.wait_event(preparation_start)
 
-    with torch.cuda.stream(prompt_stream):
-        prompt_embeds, text_ids = pipe.encode_prompt(prompt=prompt, device=device)
-        prompt_ready.record(prompt_stream)
+    # Launch image encoding first on image_stream (only ~140 kernels, ~1 ms CPU)
+    # so TAEF2 executes concurrently with Qwen3's layers on prompt_stream.
     with torch.cuda.stream(image_stream):
-        condition_image_latents, condition_image_ids = pipe.prepare_image_latents(
-            images=[full_image],
-            batch_size=1,
-            generator=generator,
-            device=device,
-            dtype=pipe.vae.dtype,
-            non_blocking_h2d=True,
-        )
+        cond_latents, cond_ids, low_cond_latents, low_cond_ids = _encode_images()
         image_ready.record(image_stream)
+    with torch.cuda.stream(prompt_stream):
+        prompt_embeds, text_ids = pipe.encode_prompt(
+            prompt=prompt, device=device, max_sequence_length=max_sequence_length
+        )
+        prompt_ready.record(prompt_stream)
 
     current_stream.wait_event(prompt_ready)
     current_stream.wait_event(image_ready)
-    return prompt_embeds, text_ids, condition_image_latents, condition_image_ids
+    return prompt_embeds, text_ids, cond_latents, cond_ids, low_cond_latents, low_cond_ids
 
 
 def _mix_selflift_latents(
@@ -438,17 +454,17 @@ def _selflift_zero_transition(
     high_noisy = (1.0 - shifted_sigma).to(
         corrected_clean.dtype
     ) * corrected_clean + shifted_sigma.to(corrected_clean.dtype) * high_noise
-    stats = {
+    stats: dict[str, Any] = {
         "rho": float(rho),
         "w_min": float(w_min),
         "w_max": float(w_max),
         "noise_shift": float(noise_shift),
-        "clean_sigma": float(clean_sigma.detach().cpu()),
-        "transition_sigma": float(transition_sigma.detach().cpu()),
-        "effective_sigma": float(shifted_sigma.detach().cpu()),
-        "selected_locations": float(torch.count_nonzero(pixel_weight).detach().cpu()),
+        "clean_sigma": clean_sigma.detach(),
+        "transition_sigma": transition_sigma.detach(),
+        "effective_sigma": shifted_sigma.detach(),
+        "selected_locations": torch.count_nonzero(pixel_weight).detach(),
         "total_locations": float(locations),
-        "mean_residual_abs": float(residual.float().abs().mean().detach().cpu()),
+        "mean_residual_abs": residual.float().abs().mean().detach(),
     }
     return _pack(pipe, high_noisy), stats, shifted_sigma
 
@@ -475,6 +491,8 @@ def run_progressive_request(
     allow_taef2_selflift: bool = False,
     overlap_preparation: bool = False,
     profile_annotations: bool = False,
+    low_res_ref_image: torch.Tensor | None = None,
+    max_sequence_length: int = 512,
 ) -> tuple[Any, dict[str, Any]]:
     """Run one four-step progressive Klein request.
 
@@ -523,15 +541,22 @@ def run_progressive_request(
     pipe._interrupt = False
     generator = torch.Generator(device=device).manual_seed(int(generator_seed))
     with _profile_scope("flux_clean.prepare_prompt_and_condition", profile_annotations):
-        prompt_embeds, text_ids, condition_image_latents, condition_image_ids = (
-            _prepare_prompt_and_condition(
-                pipe,
-                prompt=prompt,
-                full_image=full_image,
-                generator=generator,
-                device=device,
-                overlap_preparation=overlap_preparation,
-            )
+        (
+            prompt_embeds,
+            text_ids,
+            condition_image_latents,
+            condition_image_ids,
+            low_condition_image_latents,
+            low_condition_image_ids,
+        ) = _prepare_prompt_and_condition(
+            pipe,
+            prompt=prompt,
+            full_image=full_image,
+            generator=generator,
+            device=device,
+            overlap_preparation=overlap_preparation,
+            low_image=low_res_ref_image,
+            max_sequence_length=max_sequence_length,
         )
 
     dtype = prompt_embeds.dtype
@@ -548,15 +573,22 @@ def run_progressive_request(
 
     full_grid_height = full_height // (pipe.vae_scale_factor * 2)
     full_grid_width = full_width // (pipe.vae_scale_factor * 2)
-    empty_full_latents = torch.empty(
-        1,
-        num_channels_latents * 4,
-        full_grid_height,
-        full_grid_width,
-        device=device,
-        dtype=dtype,
-    )
-    full_latent_ids = pipe._prepare_latent_ids(empty_full_latents).to(device)
+    full_latent_ids_key = (1, full_grid_height, full_grid_width, str(device))
+    latent_ids_cache = getattr(pipe, "_latent_ids_cache", None)
+    if latent_ids_cache is not None and full_latent_ids_key in latent_ids_cache:
+        full_latent_ids = latent_ids_cache[full_latent_ids_key]
+    else:
+        empty_full_latents = torch.empty(
+            1,
+            num_channels_latents * 4,
+            full_grid_height,
+            full_grid_width,
+            device=device,
+            dtype=dtype,
+        )
+        full_latent_ids = pipe._prepare_latent_ids(empty_full_latents).to(device)
+        if latent_ids_cache is not None and getattr(pipe, "_cache_image_latent_ids", False):
+            latent_ids_cache[full_latent_ids_key] = full_latent_ids
     full_seq_len = full_grid_height * full_grid_width
     timesteps, actual_steps = pipe._get_timesteps_cached(
         full_seq_len, num_inference_steps, device
@@ -576,6 +608,13 @@ def run_progressive_request(
     if low_latents.dtype != pipe.transformer.dtype:
         low_latents = low_latents.to(pipe.transformer.dtype)
     condition_image_latents = condition_image_latents.to(pipe.transformer.dtype)
+    if low_condition_image_latents is not None:
+        low_condition_image_latents = low_condition_image_latents.to(pipe.transformer.dtype)
+        step_low_cond_latents = low_condition_image_latents
+        step_low_cond_ids = low_condition_image_ids
+    else:
+        step_low_cond_latents = condition_image_latents
+        step_low_cond_ids = condition_image_ids
     pipe._denoiser_request_generation = (
         getattr(pipe, "_denoiser_request_generation", 0) + 1
     )
@@ -592,20 +631,22 @@ def run_progressive_request(
         with _profile_scope(
             f"flux_clean.denoise_step_{step_index + 1}", profile_annotations
         ):
-            last_sample = low_latents.clone()
-            last_sigma = (timesteps[step_index] / timestep_scale).detach().clone()
+            if step_index == transition_step - 1:
+                last_sample = low_latents.clone()
+                last_sigma = (timesteps[step_index] / timestep_scale).detach()
             pipe._current_timestep = timesteps[step_index]
             noise_prediction, _ = _denoise_one(
                 pipe,
                 latents=low_latents,
                 latent_ids=low_latent_ids,
-                image_latents=condition_image_latents,
-                image_latent_ids=condition_image_ids,
+                image_latents=step_low_cond_latents,
+                image_latent_ids=step_low_cond_ids,
                 prompt_embeds=prompt_embeds,
                 text_ids=text_ids,
                 timestep=timesteps[step_index],
             )
-            last_noise_prediction = noise_prediction
+            if step_index == transition_step - 1:
+                last_noise_prediction = noise_prediction
             low_latents = pipe.scheduler.step(
                 noise_prediction,
                 timesteps[step_index],
@@ -620,7 +661,7 @@ def run_progressive_request(
         "full_resolution": [full_height, full_width],
         "low_tokens": int(low_latents.shape[1]),
         "full_tokens": full_seq_len,
-        "transition_sigma": float(transition_sigma.detach().cpu()),
+        "transition_sigma": transition_sigma.detach(),
     }
 
     scheduler_state_before = _snapshot_scheduler_state(pipe.scheduler)
@@ -724,8 +765,24 @@ def run_progressive_request(
     )
     with _profile_scope("flux_clean.final_vae_decode", profile_annotations):
         decoded = _decode(pipe, final_vae_latents)
-    images = pipe.image_processor.postprocess(decoded, output_type="pil")
-    return images[0], {
+        image_u8 = (
+            decoded.float()
+            .mul_(0.5)
+            .add_(0.5)
+            .clamp_(0.0, 1.0)
+            .mul_(255.0)
+            .round_()
+            .to(torch.uint8)[0]
+            .permute(1, 2, 0)
+            .contiguous()
+            .cpu()
+            .numpy()
+        )
+    image = Image.fromarray(image_u8)
+    for key, value in list(transition_stats.items()):
+        if isinstance(value, torch.Tensor):
+            transition_stats[key] = float(value.item())
+    return image, {
         "mode": mode,
         "num_inference_steps": num_inference_steps,
         "denoiser_forwards": num_inference_steps,

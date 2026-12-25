@@ -32,10 +32,27 @@ is not part of this pass.
 ## Capture contract
 
 The dedicated entry point is
-[`progressive_profile.py`](../progressive_profile.py).
+[`optimization_reference/klein4B/progressive_profile.py`](../optimization_reference/klein4B/progressive_profile.py).
 It reuses the production progressive request in
 `progressive_resolution_benchmark.py` and `progressive_klein.py`; it does not
 implement a profiler-only model path.
+
+The profiler entry points have two explicit execution modes:
+
+- `profile_pytorch` and `profile_nsys` use the compiled `cutlass-final` path;
+  compilation/autotuning are intended to occur during setup warmups.
+- `profile_eager_pytorch` and `profile_eager_nsys` pass
+  `compile_graphs=False` to the same production loader. They do not install
+  `torch.compile`, Dynamo, or Inductor and are the correct entry points for
+  isolating eager execution. They still use the selected CUTLASS/NVFP4 backend
+  and the same four-step request contract.
+
+The completed eager SelfLift+TAEF2 pass from 2026-12-25 is analyzed in
+[`FLUX_PROGRESSIVE_AGENT_HANDOFF_20261225.md`](FLUX_PROGRESSIVE_AGENT_HANDOFF_20261225.md).
+Its local artifacts are under
+`profiler_trace/eager_selflift/`; the Modal Volume directories, hashes, stage
+breakdown, and profiler-overhead boundary are recorded there. The eager
+profiler capture wall time is diagnostic only and is not a clean latency row.
 
 Each capture uses the same request:
 
@@ -46,12 +63,15 @@ Each capture uses the same request:
 - `cutlass-final`, native attention, runtime NVFP4 transformer, and TAEF2;
 - three 288×192 denoiser forwards followed by one 576×384 forward;
 - one full-resolution reference-image TAEF2 encode reused at both stages;
-- five compile/autotuning warmups plus one captured request.
+- five setup warmups plus one captured request. Compiled captures use those
+  warmups for compilation/autotuning; eager captures use them only for eager
+  runtime validation.
 
 The two independent methods are DCT rewind + TAEF2 and SelfLift-zero + TAEF2.
 The latter is explicitly the fast TAEF2 approximation, not native-VAE SelfLift
-parity. Compilation and autotuning are outside the captured request and are
-recorded separately.
+parity. Compiled captures perform compilation/autotuning before the captured
+request and record those costs separately; eager captures do not install
+`torch.compile`, Dynamo, or Inductor at all.
 
 The capture adds balanced PyTorch/NVTX ranges around preparation, each of the
 four denoiser steps, the DCT/SelfLift transition, and final TAEF2 decode. The

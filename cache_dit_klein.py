@@ -1294,6 +1294,7 @@ def patch_torchao_nvfp4_linear_dispatch(
     validate: bool = True,
     gemm_backend: str = "torch-scaled-mm",
     static_activation_scales: dict[str, torch.Tensor] | None = None,
+    default_production_rows: int | None = None,
 ) -> dict[str, Any]:
     """
     Replace TorchAO NVFP4 Tensor-subclass linear dispatch with the equivalent
@@ -1340,6 +1341,7 @@ def patch_torchao_nvfp4_linear_dispatch(
     validation: list[dict[str, Any]] = []
     shape_backend_choices: dict[tuple[int, int, int, bool], str] = {}
     shape_kernel_variants: dict[tuple[int, int, int, bool], int] = {}
+    shape_low_kernel_variants: dict[tuple[int, int, int, bool], int] = {}
     native_compile_probe: dict[str, Any] | None = None
     native_compile_compatible: bool | None = None
     production_row_counts: Counter[int] = Counter()
@@ -1349,6 +1351,8 @@ def patch_torchao_nvfp4_linear_dispatch(
         skipped[reason] = skipped.get(reason, 0) + 1
 
     def production_rows(module_fqn: str) -> int:
+        if default_production_rows is not None:
+            return int(default_production_rows)
         if "single_transformer_blocks" in module_fqn:
             return 2240
         if module_fqn.startswith(
@@ -1415,16 +1419,22 @@ def patch_torchao_nvfp4_linear_dispatch(
             skip("non_contiguous_weight")
             continue
 
+        act_scale_val = (
+            static_activation_scales[module_fqn]
+            if static_activation_scales is not None
+            else weight.act_per_tensor_scale
+        )
         buffers = {
             "_klein_nvfp4_weight_qdata_t": weight.qdata.t(),
             "_klein_nvfp4_weight_block_scales": weight.scale,
             "_klein_nvfp4_weight_scale": weight.per_tensor_scale,
-            "_klein_nvfp4_activation_scale": (
-                static_activation_scales[module_fqn]
-                if static_activation_scales is not None
-                else weight.act_per_tensor_scale
-            ),
+            "_klein_nvfp4_activation_scale": act_scale_val,
         }
+        if static_activation_scales is not None and act_scale_val is not None and weight.per_tensor_scale is not None:
+            buffers["_klein_nvfp4_inv_act_scale"] = act_scale_val.reciprocal().to(torch.float32)
+            buffers["_klein_nvfp4_static_output_scale"] = (
+                act_scale_val * weight.per_tensor_scale
+            ).to(torch.float32)
         for name, tensor in buffers.items():
             if name in module._buffers:
                 module._buffers[name] = tensor
@@ -1455,6 +1465,8 @@ def patch_torchao_nvfp4_linear_dispatch(
                 prepare_linear(module, weight)
                 if selected_for_shape == "cutlass-sm120":
                     module._klein_sm120_kernel_variant = shape_kernel_variants[shape_key]
+                    if shape_key in shape_low_kernel_variants:
+                        module._klein_sm120_kernel_variant_low = shape_low_kernel_variants[shape_key]
         validate_shape = gemm_backend in {"flashinfer-cudnn", "cutlass-sm120"} or len(validated_shapes) < 3
         if validate and shape_key not in validated_shapes and validate_shape:
             generator = torch.Generator(device=weight.device).manual_seed(0)
@@ -1562,7 +1574,7 @@ def patch_torchao_nvfp4_linear_dispatch(
                     native_ms, selected_kernel_variant, max_abs = min(valid_variants)
                     native_speedup = torchao_ms / native_ms
                 selected_backend = "cutlass-sm120" if (
-                    native_ms is not None and native_ms <= torchao_ms * 0.95
+                    native_ms is not None and native_ms <= torchao_ms * 1.02
                 ) else "torch-scaled-mm"
                 module._klein_nvfp4_gemm_backend = selected_backend
                 shape_backend_choices[shape_key] = selected_backend
@@ -1614,6 +1626,31 @@ def patch_torchao_nvfp4_linear_dispatch(
                             release_linear(module)
                     if selected_backend == "cutlass-sm120":
                         shape_kernel_variants[shape_key] = selected_kernel_variant
+                        # Also benchmark progressive low-res row counts (1080 / 1592)
+                        low_rows = {1728: 1080, 2240: 1592}.get(validation_rows)
+                        if low_rows is not None:
+                            low_sample = torch.randn(
+                                (low_rows, module.in_features),
+                                generator=generator,
+                                device=weight.device,
+                                dtype=weight.orig_dtype,
+                            )
+                            best_low_ms = float("inf")
+                            best_low_var = selected_kernel_variant
+                            for kv in kernel_variants:
+                                module._klein_sm120_kernel_variant = kv
+                                try:
+                                    v_ms, _ = benchmark_call(
+                                        lambda: _direct_torchao_nvfp4_linear_forward(module, low_sample)
+                                    )
+                                    if v_ms < best_low_ms:
+                                        best_low_ms = v_ms
+                                        best_low_var = kv
+                                except Exception:
+                                    pass
+                            module._klein_sm120_kernel_variant = selected_kernel_variant
+                            module._klein_sm120_kernel_variant_low = best_low_var
+                            shape_low_kernel_variants[shape_key] = best_low_var
                 else:
                     release_linear(module)
             else:
@@ -1700,6 +1737,297 @@ def patch_torchao_nvfp4_linear_dispatch(
     if strict and patched != candidates:
         raise RuntimeError(f"direct NVFP4 dispatch did not patch every candidate: {report}")
     return report
+
+
+def patch_qwen_text_encoder_for_speed(
+    text_encoder_model: Any,
+    *,
+    gemm_backend: str = "cutlass-sm120",
+    validate: bool = True,
+    sequence_length: int = 512,
+) -> dict[str, Any]:
+    """Patch Qwen3 NVFP4 linears with direct dispatch and shared MLP activation quantization."""
+    report = patch_torchao_nvfp4_linear_dispatch(
+        text_encoder_model,
+        strict=True,
+        validate=validate,
+        gemm_backend=gemm_backend,
+        default_production_rows=sequence_length,
+    )
+    from cuda_kernels.sm120_nvfp4 import linear_forward_prequantized, quantize_activation
+
+    shared_mlp_layers = 0
+    for layer in getattr(text_encoder_model, "layers", ()):
+        mlp = getattr(layer, "mlp", None)
+        if mlp is None:
+            continue
+        gate_proj = getattr(mlp, "gate_proj", None)
+        up_proj = getattr(mlp, "up_proj", None)
+        down_proj = getattr(mlp, "down_proj", None)
+        if (
+            gate_proj is None
+            or up_proj is None
+            or down_proj is None
+            or not getattr(gate_proj, "_klein_nvfp4_dynamic_activation_scale", False)
+            or not getattr(up_proj, "_klein_nvfp4_dynamic_activation_scale", False)
+            or gate_proj.bias is not None
+            or up_proj.bias is not None
+        ):
+            continue
+
+        def _shared_mlp_forward(self_mlp, x: torch.Tensor) -> torch.Tensor:
+            qdata, block_scales, act_scale, leading = quantize_activation(x, dynamic_scale=True)
+            gate = linear_forward_prequantized(
+                self_mlp.gate_proj, qdata, block_scales, act_scale, leading
+            )
+            up = linear_forward_prequantized(
+                self_mlp.up_proj, qdata, block_scales, act_scale, leading
+            )
+            return self_mlp.down_proj(self_mlp.act_fn(gate) * up)
+
+        mlp.forward = MethodType(_shared_mlp_forward, mlp)
+        shared_mlp_layers += 1
+
+    report["shared_mlp_act_quant_layers"] = shared_mlp_layers
+    text_encoder_model._klein_nvfp4_dispatch_report = report
+    return report
+
+
+def install_qwen_eager_cudagraph(text_encoder: Any) -> None:
+    """Install a pure-CUDA-Graph replay wrapper for eager Qwen3 prompt encoding (no torch.compile)."""
+    encoder = getattr(text_encoder, "model", text_encoder)
+    cache: dict[tuple[int, int, tuple[int, ...]], dict[str, Any]] = {}
+    disabled = {"flag": False}
+
+    def _run_eager(input_ids, attention_mask, dtype, hidden_states_layers):
+        output = encoder(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            output_hidden_states=True,
+            use_cache=False,
+        )
+        out = torch.stack([output.hidden_states[k] for k in hidden_states_layers], dim=1)
+        out = out.to(dtype=dtype)
+        batch_size, num_channels, seq_len, hidden_dim = out.shape
+        return out.permute(0, 2, 1, 3).reshape(batch_size, seq_len, num_channels * hidden_dim)
+
+    def _cg_forward(
+        input_ids_cpu: torch.Tensor,
+        attention_mask_cpu: torch.Tensor,
+        *,
+        dtype: torch.dtype,
+        hidden_states_layers: tuple[int, ...] = (9, 18, 27),
+    ) -> torch.Tensor:
+        device = next(encoder.parameters()).device
+        if disabled["flag"] or device.type != "cuda":
+            return _run_eager(
+                input_ids_cpu.to(device),
+                attention_mask_cpu.to(device),
+                dtype,
+                hidden_states_layers,
+            )
+
+        key = (int(input_ids_cpu.shape[0]), int(input_ids_cpu.shape[1]), tuple(hidden_states_layers))
+        entry = cache.get(key)
+        if entry is None:
+            static_ids = input_ids_cpu.to(device=device).clone()
+            static_mask = attention_mask_cpu.to(device=device).clone()
+            capture_stream = torch.cuda.Stream(device=device)
+            current_stream = torch.cuda.current_stream(device=device)
+            capture_stream.wait_stream(current_stream)
+            try:
+                with torch.cuda.stream(capture_stream):
+                    for _ in range(2):
+                        _ = _run_eager(static_ids, static_mask, dtype, hidden_states_layers)
+                capture_stream.synchronize()
+                graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(graph, stream=capture_stream):
+                    static_out = _run_eager(static_ids, static_mask, dtype, hidden_states_layers)
+                current_stream.wait_stream(capture_stream)
+                entry = {
+                    "graph": graph,
+                    "static_ids": static_ids,
+                    "static_mask": static_mask,
+                    "static_out": static_out,
+                }
+                cache[key] = entry
+                print(f"qwen_eager_cudagraph=captured shape={key}")
+                return static_out.clone()
+            except Exception as exc:
+                logger.warning("Qwen eager CUDA graph capture failed; falling back to eager: %s", exc)
+                disabled["flag"] = True
+                return _run_eager(static_ids, static_mask, dtype, hidden_states_layers)
+
+        entry["static_ids"].copy_(input_ids_cpu, non_blocking=True)
+        entry["static_mask"].copy_(attention_mask_cpu, non_blocking=True)
+        entry["graph"].replay()
+        return entry["static_out"].clone()
+
+    text_encoder._klein_eager_cudagraph_fn = _cg_forward
+
+
+def install_transformer_eager_cudagraph(transformer: Any) -> None:
+    """Install a pure-CUDA-Graph replay wrapper for eager Flux2 transformer (no torch.compile)."""
+    orig_forward = transformer.forward
+    cache: dict[tuple[tuple[int, ...], tuple[int, ...]], dict[str, Any]] = {}
+    disabled = {"flag": False}
+
+    def _cg_transformer_forward(
+        hidden_states: torch.Tensor,
+        timestep: torch.Tensor,
+        guidance: Any = None,
+        encoder_hidden_states: torch.Tensor | None = None,
+        txt_ids: torch.Tensor | None = None,
+        img_ids: torch.Tensor | None = None,
+        joint_attention_kwargs: Any = None,
+        return_dict: bool = False,
+        rotary_embeddings: Any = None,
+        **kwargs: Any,
+    ):
+        if (
+            disabled["flag"]
+            or guidance is not None
+            or joint_attention_kwargs is not None
+            or return_dict
+            or encoder_hidden_states is None
+            or txt_ids is None
+            or img_ids is None
+            or kwargs
+            or hidden_states.device.type != "cuda"
+        ):
+            call_kwargs = dict(
+                hidden_states=hidden_states,
+                timestep=timestep,
+                guidance=guidance,
+                encoder_hidden_states=encoder_hidden_states,
+                txt_ids=txt_ids,
+                img_ids=img_ids,
+                joint_attention_kwargs=joint_attention_kwargs,
+                return_dict=return_dict,
+                **kwargs,
+            )
+            if rotary_embeddings is not None:
+                call_kwargs["rotary_embeddings"] = rotary_embeddings
+            return orig_forward(**call_kwargs)
+
+        key = (tuple(hidden_states.shape), tuple(encoder_hidden_states.shape))
+        entry = cache.get(key)
+        if entry is None:
+            device = hidden_states.device
+            static_hidden = hidden_states.clone()
+            static_timestep = timestep.clone()
+            static_enc = encoder_hidden_states.clone()
+            static_txt_ids = txt_ids.clone()
+            static_img_ids = img_ids.clone()
+            static_rope = (
+                tuple(t.clone() for t in rotary_embeddings)
+                if rotary_embeddings is not None
+                else None
+            )
+
+            def _call_static():
+                call_kwargs = dict(
+                    hidden_states=static_hidden,
+                    timestep=static_timestep,
+                    guidance=None,
+                    encoder_hidden_states=static_enc,
+                    txt_ids=static_txt_ids,
+                    img_ids=static_img_ids,
+                    joint_attention_kwargs=None,
+                    return_dict=False,
+                )
+                if static_rope is not None:
+                    call_kwargs["rotary_embeddings"] = static_rope
+                return orig_forward(**call_kwargs)
+
+            capture_stream = torch.cuda.Stream(device=device)
+            current_stream = torch.cuda.current_stream(device=device)
+            capture_stream.wait_stream(current_stream)
+            try:
+                with torch.cuda.stream(capture_stream):
+                    for _ in range(2):
+                        _ = _call_static()
+                capture_stream.synchronize()
+                graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(graph, stream=capture_stream):
+                    static_out = _call_static()[0]
+                current_stream.wait_stream(capture_stream)
+                entry = {
+                    "graph": graph,
+                    "static_hidden": static_hidden,
+                    "static_timestep": static_timestep,
+                    "static_enc": static_enc,
+                    "static_txt_ids": static_txt_ids,
+                    "static_img_ids": static_img_ids,
+                    "static_rope": static_rope,
+                    "static_out": static_out,
+                }
+                cache[key] = entry
+                print(f"transformer_eager_cudagraph=captured shape={key}")
+                return (static_out.clone(),)
+            except Exception as exc:
+                logger.warning("Transformer eager CUDA graph capture failed; falling back to eager: %s", exc)
+                disabled["flag"] = True
+                return _call_static()
+
+        entry["static_hidden"].copy_(hidden_states)
+        entry["static_timestep"].copy_(timestep)
+        entry["static_enc"].copy_(encoder_hidden_states)
+        entry["graph"].replay()
+        return (entry["static_out"].clone(),)
+
+    transformer.forward = _cg_transformer_forward
+
+
+def install_taef2_eager_cudagraph(vae: Any) -> None:
+    """Capture pure CUDA graphs per shape for TAEF2 encoder/decoder in eager mode."""
+    taesd = getattr(vae, "taesd", None)
+    if taesd is None:
+        return
+
+    for sub_name in ("encoder", "decoder"):
+        submod = getattr(taesd, sub_name, None)
+        if submod is None:
+            continue
+        orig_fwd = submod.forward
+        cache: dict[tuple[tuple[int, ...], torch.dtype], dict[str, Any]] = {}
+        disabled = {"flag": False}
+
+        def _make_wrapper(orig_fn, cg_cache, dis_flag, label):
+            def _cg_fwd(x: torch.Tensor) -> torch.Tensor:
+                if dis_flag["flag"] or x.device.type != "cuda":
+                    return orig_fn(x)
+                key = (tuple(x.shape), x.dtype)
+                entry = cg_cache.get(key)
+                if entry is None:
+                    static_x = x.clone()
+                    capture_stream = torch.cuda.Stream(device=x.device)
+                    current_stream = torch.cuda.current_stream(device=x.device)
+                    capture_stream.wait_stream(current_stream)
+                    try:
+                        with torch.cuda.stream(capture_stream):
+                            for _ in range(2):
+                                _ = orig_fn(static_x)
+                        capture_stream.synchronize()
+                        graph = torch.cuda.CUDAGraph()
+                        with torch.cuda.graph(graph, stream=capture_stream):
+                            static_out = orig_fn(static_x)
+                        current_stream.wait_stream(capture_stream)
+                        entry = {"graph": graph, "static_x": static_x, "static_out": static_out}
+                        cg_cache[key] = entry
+                        print(f"taef2_{label}_eager_cudagraph=captured shape={key[0]}")
+                        return static_out.clone()
+                    except Exception as exc:
+                        logger.warning("TAEF2 %s CUDA graph capture failed: %s", label, exc)
+                        dis_flag["flag"] = True
+                        return orig_fn(x)
+                entry["static_x"].copy_(x)
+                entry["graph"].replay()
+                return entry["static_out"].clone()
+
+            return _cg_fwd
+
+        submod.forward = _make_wrapper(orig_fwd, cache, disabled, sub_name)
 
 
 def fuse_flux2_double_stream_attention_projections(transformer: Any) -> int:

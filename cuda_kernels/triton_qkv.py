@@ -19,6 +19,9 @@ BF16_VALIDATION_MAX_ABS = 0.05
 BF16_VALIDATION_RELATIVE_L2 = 0.005
 
 
+TRITON_FP8_ATTENTION_BACKEND = "triton-fp8-sm120"
+
+
 def _dispatch_attention(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -28,6 +31,15 @@ def _dispatch_attention(
     attention_mask: torch.Tensor | None,
     parallel_config: Any,
 ) -> torch.Tensor:
+    if backend == TRITON_FP8_ATTENTION_BACKEND:
+        if attention_mask is not None or parallel_config is not None:
+            raise ValueError(
+                "Triton FP8 attention does not support masks or context parallelism"
+            )
+        from cuda_kernels.triton_fp8_attn import triton_fp8_attention
+
+        return triton_fp8_attention(query, key, value)
+
     from cuda_kernels.flashinfer_attention import (
         FLASHINFER_ATTENTION_BACKEND,
         FLASHINFER_FP16_REDUCTION_ATTENTION_BACKEND,
@@ -77,41 +89,45 @@ def _fused_attention_swiglu_pack_kernel(
     output_stride,
     HIDDEN_SIZE: tl.constexpr,
     MLP_HIDDEN_SIZE: tl.constexpr,
+    ATTN_BLOCKS: tl.constexpr,
     BLOCK_SIZE: tl.constexpr,
 ):
     row = tl.program_id(0)
     block = tl.program_id(1)
-    offsets = block * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
-    attention_mask = offsets < HIDDEN_SIZE
-    attention_values = tl.load(
-        attention_ptr + row * HIDDEN_SIZE + offsets,
-        mask=attention_mask,
-        other=0.0,
-    )
-    tl.store(
-        output_ptr + row * output_stride + offsets,
-        attention_values,
-        mask=attention_mask,
-    )
-
-    mlp_mask = offsets < MLP_HIDDEN_SIZE
-    mlp_base = row * projection_stride + 3 * HIDDEN_SIZE
-    gate = tl.load(
-        projected_ptr + mlp_base + offsets,
-        mask=mlp_mask,
-        other=0.0,
-    ).to(tl.float32)
-    value = tl.load(
-        projected_ptr + mlp_base + MLP_HIDDEN_SIZE + offsets,
-        mask=mlp_mask,
-        other=0.0,
-    ).to(tl.float32)
-    swiglu = gate * tl.sigmoid(gate) * value
-    tl.store(
-        output_ptr + row * output_stride + HIDDEN_SIZE + offsets,
-        swiglu,
-        mask=mlp_mask,
-    )
+    if block < ATTN_BLOCKS:
+        offsets = block * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+        attention_mask = offsets < HIDDEN_SIZE
+        attention_values = tl.load(
+            attention_ptr + row * HIDDEN_SIZE + offsets,
+            mask=attention_mask,
+            other=0.0,
+        )
+        tl.store(
+            output_ptr + row * output_stride + offsets,
+            attention_values,
+            mask=attention_mask,
+        )
+    else:
+        mlp_block = block - ATTN_BLOCKS
+        offsets = mlp_block * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+        mlp_mask = offsets < MLP_HIDDEN_SIZE
+        mlp_base = row * projection_stride + 3 * HIDDEN_SIZE
+        gate = tl.load(
+            projected_ptr + mlp_base + offsets,
+            mask=mlp_mask,
+            other=0.0,
+        ).to(tl.float32)
+        value = tl.load(
+            projected_ptr + mlp_base + MLP_HIDDEN_SIZE + offsets,
+            mask=mlp_mask,
+            other=0.0,
+        ).to(tl.float32)
+        swiglu = gate * tl.sigmoid(gate) * value
+        tl.store(
+            output_ptr + row * output_stride + HIDDEN_SIZE + offsets,
+            swiglu,
+            mask=mlp_mask,
+        )
 
 
 @triton.jit
@@ -136,52 +152,39 @@ def _fused_single_qkv_rmsnorm_rope_pack_kernel(
     sequence_pos = row % sequence
     head_offset = head * HEAD_DIM
     source_base = row * projection_stride + head_offset
-    half_offsets = tl.arange(0, HALF_DIM)
-    even_offsets = half_offsets * 2
-    odd_offsets = even_offsets + 1
+    offsets = tl.arange(0, HEAD_DIM)
     hidden_size = heads * HEAD_DIM
 
-    q_even = tl.load(projected_ptr + source_base + even_offsets).to(tl.float32)
-    q_odd = tl.load(projected_ptr + source_base + odd_offsets).to(tl.float32)
-    k_even = tl.load(projected_ptr + source_base + hidden_size + even_offsets).to(
-        tl.float32
-    )
-    k_odd = tl.load(projected_ptr + source_base + hidden_size + odd_offsets).to(
-        tl.float32
-    )
-    q_rstd = tl.rsqrt(
-        (tl.sum(q_even * q_even, axis=0) + tl.sum(q_odd * q_odd, axis=0)) / HEAD_DIM
-        + eps
-    )
-    k_rstd = tl.rsqrt(
-        (tl.sum(k_even * k_even, axis=0) + tl.sum(k_odd * k_odd, axis=0)) / HEAD_DIM
-        + eps
-    )
-    q_even *= q_rstd * tl.load(q_weight_ptr + even_offsets).to(tl.float32)
-    q_odd *= q_rstd * tl.load(q_weight_ptr + odd_offsets).to(tl.float32)
-    k_even *= k_rstd * tl.load(k_weight_ptr + even_offsets).to(tl.float32)
-    k_odd *= k_rstd * tl.load(k_weight_ptr + odd_offsets).to(tl.float32)
+    q_vec = tl.load(projected_ptr + source_base + offsets).to(tl.float32)
+    k_vec = tl.load(projected_ptr + source_base + hidden_size + offsets).to(tl.float32)
+    q_rstd = tl.rsqrt(tl.sum(q_vec * q_vec, axis=0) / HEAD_DIM + eps)
+    k_rstd = tl.rsqrt(tl.sum(k_vec * k_vec, axis=0) / HEAD_DIM + eps)
+    q_vec = q_vec * q_rstd * tl.load(q_weight_ptr + offsets).to(tl.float32)
+    k_vec = k_vec * k_rstd * tl.load(k_weight_ptr + offsets).to(tl.float32)
+
+    q_even, q_odd = tl.split(tl.reshape(q_vec, (HALF_DIM, 2)))
+    k_even, k_odd = tl.split(tl.reshape(k_vec, (HALF_DIM, 2)))
 
     rope_base = sequence_pos * HEAD_DIM
-    cos_values = tl.load(cos_ptr + rope_base + even_offsets).to(tl.float32)
-    sin_values = tl.load(sin_ptr + rope_base + even_offsets).to(tl.float32)
-    output_base = (row * heads + head) * HEAD_DIM
-    tl.store(
-        query_ptr + output_base + even_offsets, q_even * cos_values - q_odd * sin_values
-    )
-    tl.store(
-        query_ptr + output_base + odd_offsets, q_odd * cos_values + q_even * sin_values
-    )
-    tl.store(
-        key_ptr + output_base + even_offsets, k_even * cos_values - k_odd * sin_values
-    )
-    tl.store(
-        key_ptr + output_base + odd_offsets, k_odd * cos_values + k_even * sin_values
-    )
+    cos_vec = tl.load(cos_ptr + rope_base + offsets).to(tl.float32)
+    sin_vec = tl.load(sin_ptr + rope_base + offsets).to(tl.float32)
+    cos_values, _ = tl.split(tl.reshape(cos_vec, (HALF_DIM, 2)))
+    sin_values, _ = tl.split(tl.reshape(sin_vec, (HALF_DIM, 2)))
 
-    value_offsets = tl.arange(0, HEAD_DIM)
-    values = tl.load(projected_ptr + source_base + 2 * hidden_size + value_offsets)
-    tl.store(value_ptr + output_base + value_offsets, values)
+    q_out = tl.reshape(
+        tl.join(q_even * cos_values - q_odd * sin_values, q_odd * cos_values + q_even * sin_values),
+        (HEAD_DIM,),
+    )
+    k_out = tl.reshape(
+        tl.join(k_even * cos_values - k_odd * sin_values, k_odd * cos_values + k_even * sin_values),
+        (HEAD_DIM,),
+    )
+    output_base = (row * heads + head) * HEAD_DIM
+    tl.store(query_ptr + output_base + offsets, q_out)
+    tl.store(key_ptr + output_base + offsets, k_out)
+
+    values = tl.load(projected_ptr + source_base + 2 * hidden_size + offsets)
+    tl.store(value_ptr + output_base + offsets, values)
 
 
 @triton.jit
@@ -521,7 +524,9 @@ def fused_attention_swiglu_pack(
         dtype=projected.dtype,
     )
     rows = batch * sequence
-    grid = (rows, max(triton.cdiv(hidden_size, 256), triton.cdiv(mlp_hidden_size, 256)))
+    attn_blocks = triton.cdiv(hidden_size, 256)
+    mlp_blocks = triton.cdiv(mlp_hidden_size, 256)
+    grid = (rows, attn_blocks + mlp_blocks)
     wrap_triton(_fused_attention_swiglu_pack_kernel)[grid](
         attention_output,
         projected,
@@ -530,6 +535,7 @@ def fused_attention_swiglu_pack(
         output.stride(1),
         HIDDEN_SIZE=hidden_size,
         MLP_HIDDEN_SIZE=mlp_hidden_size,
+        ATTN_BLOCKS=attn_blocks,
         BLOCK_SIZE=256,
         num_warps=4,
     )
@@ -643,13 +649,38 @@ class KleinFusedSingleQKVPackingProcessor:
             parallel_config=self._parallel_config,
         )
         attention_output = attention_output.to(query.dtype)
+        to_out = attn.to_out
+        if (
+            getattr(to_out, "_klein_nvfp4_gemm_backend", None) == "cutlass-sm120"
+            and not getattr(to_out, "_klein_nvfp4_dynamic_activation_scale", True)
+            and hasattr(to_out, "_klein_nvfp4_inv_act_scale")
+            and hasattr(to_out, "_klein_nvfp4_static_output_scale")
+            and hasattr(torch.ops, "klein_fast")
+            and hasattr(torch.ops.klein_fast, "fused_attention_swiglu_to_nvfp4")
+        ):
+            from cuda_kernels.sm120_nvfp4 import linear_forward_nvfp4_prequantized
+
+            block_scales, qdata = torch.ops.klein_fast.fused_attention_swiglu_to_nvfp4(
+                attention_output.contiguous(),
+                projected,
+                to_out._klein_nvfp4_inv_act_scale,
+                int(attn.inner_dim),
+                int(attn.mlp_hidden_dim),
+            )
+            return linear_forward_nvfp4_prequantized(
+                to_out,
+                qdata,
+                block_scales,
+                to_out._klein_nvfp4_static_output_scale,
+                tuple(projected.shape[:2]),
+            )
         packed = fused_attention_swiglu_pack(
             attention_output,
             projected,
             int(attn.inner_dim),
             int(attn.mlp_hidden_dim),
         )
-        return attn.to_out(packed)
+        return to_out(packed)
 
 
 def _validate_fused_pack(module: Any) -> dict[str, float]:

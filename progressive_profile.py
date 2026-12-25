@@ -1,8 +1,9 @@
-"""Compiled Modal profiler for the active four-step progressive Klein paths.
+"""Modal profiler for the active four-step progressive Klein paths.
 
 The profiler deliberately reuses ``progressive_resolution_benchmark`` and
-``progressive_klein``. It captures one fixed blue-car request after compilation
-and stores traces, outputs, manifests, and compiler caches on the model Volume.
+``progressive_klein``. It captures one fixed blue-car request in either the
+compiled or eager execution mode and stores traces, outputs, and manifests on
+the model Volume.
 
 Examples:
 
@@ -10,6 +11,8 @@ Examples:
     modal run --detach progressive_profile.py::profile_pytorch --mode selflift_zero
     modal run --detach progressive_profile.py::profile_nsys --mode dct_rewind
     modal run --detach progressive_profile.py::profile_nsys --mode selflift_zero
+    modal run --detach progressive_profile.py::profile_eager_pytorch --mode selflift_zero
+    modal run --detach progressive_profile.py::profile_eager_nsys --mode selflift_zero
 """
 
 from __future__ import annotations
@@ -64,7 +67,8 @@ NSYS_IMAGE = benchmark.image.run_commands(
 )
 
 GPU = "RTX-PRO-6000"
-PROFILE_NAME = "compiled_progressive_cutlass_final_taef2"
+COMPILED_PROFILE_NAME = "compiled_progressive_cutlass_final_taef2"
+EAGER_PROFILE_NAME = "eager_progressive_cutlass_final_taef2"
 PROMPT = "make the blue car black"
 IMAGE_PATH = "/root/klein4B/blue_car_resize.jpeg"
 HEIGHT = 384
@@ -79,9 +83,13 @@ OPTIMIZATION_PROFILE = "cutlass-final"
 USE_TAEF2_FOR_SELFLIFT = True
 
 
-def _utc_run_id(mode: str, profiler: str) -> str:
+def _profile_name(compile_graphs: bool) -> str:
+    return COMPILED_PROFILE_NAME if compile_graphs else EAGER_PROFILE_NAME
+
+
+def _utc_run_id(mode: str, profiler: str, compile_graphs: bool) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return f"{stamp}_{PROFILE_NAME}_{mode}_{profiler}"
+    return f"{stamp}_{_profile_name(compile_graphs)}_{mode}_{profiler}"
 
 
 def _sha256(path: Path) -> str:
@@ -137,8 +145,8 @@ def _set_compile_cache_environment(mode: str, profiler: str) -> str:
     return str(cache_root)
 
 
-def _prepare_runtime(mode: str, profiler: str):
-    cache_root = _set_compile_cache_environment(mode, profiler)
+def _prepare_runtime(mode: str, profiler: str, *, compile_graphs: bool):
+    cache_root = _set_compile_cache_environment(mode, profiler) if compile_graphs else None
     benchmark._prepare_modal_runtime()
     from progressive_klein import run_progressive_request
 
@@ -154,7 +162,7 @@ def _prepare_runtime(mode: str, profiler: str):
         width=WIDTH,
         taef2_cache_dir="/root/klein4B/.cache/taef2",
         local_files_only=True,
-        compile_graphs=True,
+        compile_graphs=compile_graphs,
         use_taef2=use_taef2,
         optimization_profile=OPTIMIZATION_PROFILE,
     )
@@ -196,6 +204,7 @@ def _warmup_and_capture(
     profiler: str,
     run_dir: Path,
     capture: bool,
+    compile_graphs: bool,
 ) -> dict[str, Any]:
     import torch
 
@@ -205,11 +214,12 @@ def _warmup_and_capture(
     torch.backends.cudnn.allow_tf32 = True
 
     pipe, prepared_image, prequantized_report, run_progressive_request, cache_root = _prepare_runtime(
-        mode, profiler
+        mode, profiler, compile_graphs=compile_graphs
     )
 
-    # Compile the ordinary full-resolution graph and both progressive sequence
-    # specializations before profiling. These are setup costs, not the capture.
+    # In compiled mode this compiles the ordinary full-resolution graph and the
+    # progressive specializations before profiling. In eager mode it is only a
+    # behavior validation and does not invoke torch.compile or Inductor.
     validation_start = time.perf_counter()
     validation = pipe(
         prompt="compiled progressive profiler validation",
@@ -298,9 +308,10 @@ def _warmup_and_capture(
         capture_output.save(output_path, format="PNG")
     result = {
         "status": "complete",
-        "profile_name": PROFILE_NAME,
+        "profile_name": _profile_name(compile_graphs),
         "profiler": profiler,
         "mode": mode,
+        "execution_mode": "compiled" if compile_graphs else "eager",
         "optimization_profile": OPTIMIZATION_PROFILE,
         "vae": "taef2_approximate_selflift" if mode == "selflift_zero" else "taef2",
         "request": {
@@ -314,9 +325,14 @@ def _warmup_and_capture(
             "transition": "3 low-resolution denoiser forwards + 1 full-resolution denoiser forward",
         },
         "compile": {
-            "enabled": True,
-            "mode": "max-autotune",
+            "enabled": compile_graphs,
+            "mode": "max-autotune" if compile_graphs else None,
             "warmup_runs": WARMUP_RUNS,
+            "warmup_purpose": (
+                "compile_and_runtime_stabilization"
+                if compile_graphs
+                else "eager_runtime_validation_only"
+            ),
             "validation_ms": validation_ms,
             "warmup_ms": warmups,
             "cache_root": cache_root,
@@ -455,17 +471,25 @@ def _preflight_impl(*, profiler: str) -> str:
     return payload
 
 
-def _profile_pytorch_impl(mode: str) -> dict[str, Any]:
+def _profile_pytorch_impl(mode: str, *, compile_graphs: bool) -> dict[str, Any]:
     run_dir = (
         Path(benchmark.VOLUME_MOUNT)
         / "profiling"
         / "flux_clean_progressive"
-        / _utc_run_id(mode, "pytorch")
+        / _utc_run_id(mode, "pytorch", compile_graphs)
     )
     run_dir.mkdir(parents=True, exist_ok=False)
     result: dict[str, Any] = {"status": "running", "run_dir": str(run_dir)}
     try:
-        result.update(_warmup_and_capture(mode=mode, profiler="pytorch", run_dir=run_dir, capture=True))
+        result.update(
+            _warmup_and_capture(
+                mode=mode,
+                profiler="pytorch",
+                run_dir=run_dir,
+                capture=True,
+                compile_graphs=compile_graphs,
+            )
+        )
     except Exception as exc:
         result.update({"status": "failed", "error": f"{type(exc).__name__}: {exc}"})
         (run_dir / "traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
@@ -490,12 +514,12 @@ def _run_command(command: list[str], *, output: Path, env: dict[str, str] | None
     return completed.returncode
 
 
-def _profile_nsys_impl(mode: str) -> dict[str, Any]:
+def _profile_nsys_impl(mode: str, *, compile_graphs: bool) -> dict[str, Any]:
     run_dir = (
         Path(benchmark.VOLUME_MOUNT)
         / "profiling"
         / "flux_clean_progressive"
-        / _utc_run_id(mode, "nsys")
+        / _utc_run_id(mode, "nsys", compile_graphs)
     )
     run_dir.mkdir(parents=True, exist_ok=False)
     result: dict[str, Any] = {
@@ -547,7 +571,11 @@ def _profile_nsys_impl(mode: str) -> dict[str, Any]:
 
         config_path = run_dir / "child_config.json"
         config_path.write_text(
-            json.dumps({"mode": mode, "run_dir": str(run_dir)}, sort_keys=True) + "\n",
+            json.dumps(
+                {"compile_graphs": compile_graphs, "mode": mode, "run_dir": str(run_dir)},
+                sort_keys=True,
+            )
+            + "\n",
             encoding="utf-8",
         )
         report_base = run_dir / "flux_clean_progressive"
@@ -574,7 +602,7 @@ def _profile_nsys_impl(mode: str) -> dict[str, Any]:
             "report_bytes": report.stat().st_size if report.is_file() else 0,
         }
         if child_exit != 0 or not report.is_file() or report.stat().st_size == 0:
-            raise RuntimeError("Nsight Systems did not produce a non-empty compiled progressive report")
+            raise RuntimeError("Nsight Systems did not produce a non-empty progressive report")
         sqlite = report_base.with_suffix(".sqlite")
         export_exit = _run_command(
             ["nsys", "export", "--type=sqlite", "--force-overwrite=true", f"--output={sqlite}", str(report)],
@@ -601,7 +629,19 @@ def _profile_nsys_impl(mode: str) -> dict[str, Any]:
     secrets=[benchmark.HF_SECRET],
 )
 def profile_pytorch(mode: str = "dct_rewind") -> dict[str, Any]:
-    return _profile_pytorch_impl(mode)
+    return _profile_pytorch_impl(mode, compile_graphs=True)
+
+
+@PROFILE_APP.function(
+    image=benchmark.image,
+    gpu=GPU,
+    timeout=60 * 60 * 4,
+    volumes={benchmark.VOLUME_MOUNT: benchmark.MODEL_VOLUME},
+    secrets=[benchmark.HF_SECRET],
+)
+def profile_eager_pytorch(mode: str = "selflift_zero") -> dict[str, Any]:
+    """Profile the four-step SelfLift path without torch.compile or Inductor."""
+    return _profile_pytorch_impl(mode, compile_graphs=False)
 
 
 @PROFILE_APP.function(
@@ -612,7 +652,19 @@ def profile_pytorch(mode: str = "dct_rewind") -> dict[str, Any]:
     secrets=[benchmark.HF_SECRET],
 )
 def profile_nsys(mode: str = "dct_rewind") -> dict[str, Any]:
-    return _profile_nsys_impl(mode)
+    return _profile_nsys_impl(mode, compile_graphs=True)
+
+
+@PROFILE_APP.function(
+    image=NSYS_IMAGE,
+    gpu=GPU,
+    timeout=60 * 60 * 4,
+    volumes={benchmark.VOLUME_MOUNT: benchmark.MODEL_VOLUME},
+    secrets=[benchmark.HF_SECRET],
+)
+def profile_eager_nsys(mode: str = "selflift_zero") -> dict[str, Any]:
+    """Profile the four-step SelfLift path without torch.compile or Inductor."""
+    return _profile_nsys_impl(mode, compile_graphs=False)
 
 
 @PROFILE_APP.function(
@@ -640,8 +692,15 @@ def preflight_nsys() -> str:
 def _child_nsys(config_path: str) -> None:
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     mode = config["mode"]
+    compile_graphs = bool(config["compile_graphs"])
     run_dir = Path(config["run_dir"])
-    result = _warmup_and_capture(mode=mode, profiler="nsys", run_dir=run_dir, capture=True)
+    result = _warmup_and_capture(
+        mode=mode,
+        profiler="nsys",
+        run_dir=run_dir,
+        capture=True,
+        compile_graphs=compile_graphs,
+    )
     (run_dir / "nsys_child_result.json").write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

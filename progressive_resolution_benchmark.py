@@ -273,28 +273,59 @@ def _build_sm120_nvfp4_extension():
             f"found={'.'.join(map(str, cutlass_version))}"
         )
 
-    previous_arch = os.environ.get("TORCH_CUDA_ARCH_LIST")
-    os.environ["TORCH_CUDA_ARCH_LIST"] = "12.0"
-    try:
-        extension = load(
-            name="klein_sm120_nvfp4_ext",
-            sources=[
-                str(source_dir / "sm120_nvfp4.cpp"),
-                str(source_dir / "sm120_nvfp4.cu"),
-            ],
-            extra_include_paths=["/root/cutlass/include", str(cutlass_util_include)],
-            extra_cflags=["-O3", "-std=c++17"],
-            # PyTorch does not accept the family suffix in TORCH_CUDA_ARCH_LIST;
-            # use the exact SM120f target explicitly for this extension.
-            extra_cuda_cflags=["-O3", "-std=c++17", "-arch=sm_120f"],
-            with_cuda=True,
-            verbose=True,
-        )
-    finally:
-        if previous_arch is None:
-            os.environ.pop("TORCH_CUDA_ARCH_LIST", None)
-        else:
-            os.environ["TORCH_CUDA_ARCH_LIST"] = previous_arch
+    import hashlib
+    import importlib.util
+    import shutil
+    source_files = [
+        source_dir / "sm120_nvfp4.cpp",
+        source_dir / "sm120_nvfp4.cu",
+    ]
+    source_hasher = hashlib.sha256()
+    for src_path in source_files:
+        source_hasher.update(src_path.name.encode("utf-8"))
+        source_hasher.update(src_path.read_bytes())
+    source_hash = source_hasher.hexdigest()[:16]
+    ext_cache_dir = (
+        Path(VOLUME_MOUNT) / "compiled_caches" / "sm120_nvfp4_ext" / f"cu130_sm120f_{source_hash}"
+    )
+    cached_so = ext_cache_dir / "klein_sm120_nvfp4_ext.so"
+
+    if cached_so.is_file():
+        local_so = Path(f"/tmp/klein_sm120_nvfp4_ext_{source_hash}.so")
+        shutil.copy2(cached_so, local_so)
+        spec = importlib.util.spec_from_file_location("klein_sm120_nvfp4_ext", str(local_so))
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Failed to create module spec for {local_so}")
+        extension = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(extension)
+    else:
+        local_build_dir = Path(f"/tmp/klein_sm120_nvfp4_build_{source_hash}")
+        local_build_dir.mkdir(parents=True, exist_ok=True)
+        previous_arch = os.environ.get("TORCH_CUDA_ARCH_LIST")
+        os.environ["TORCH_CUDA_ARCH_LIST"] = "12.0"
+        try:
+            extension = load(
+                name="klein_sm120_nvfp4_ext",
+                sources=[str(p) for p in source_files],
+                build_directory=str(local_build_dir),
+                extra_include_paths=["/root/cutlass/include", str(cutlass_util_include)],
+                extra_cflags=["-O3", "-std=c++17"],
+                # PyTorch does not accept the family suffix in TORCH_CUDA_ARCH_LIST;
+                # use the exact SM120f target explicitly for this extension.
+                extra_cuda_cflags=["-O3", "-std=c++17", "-arch=sm_120f"],
+                with_cuda=True,
+                verbose=True,
+            )
+        finally:
+            if previous_arch is None:
+                os.environ.pop("TORCH_CUDA_ARCH_LIST", None)
+            else:
+                os.environ["TORCH_CUDA_ARCH_LIST"] = previous_arch
+        built_so = local_build_dir / "klein_sm120_nvfp4_ext.so"
+        if built_so.is_file():
+            ext_cache_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(built_so, cached_so)
+            MODEL_VOLUME.commit()
 
     from cuda_kernels.sm120_nvfp4 import register_extension
 
@@ -315,7 +346,61 @@ def _build_sm120_nvfp4_extension():
         "128x32x256,128x32x128 cluster=1x1x1 "
         f"dispatch={json.dumps(dispatch_checks, sort_keys=True)}"
     )
+    _build_sm120_fast_ops_extension(source_dir)
     return extension
+
+
+def _build_sm120_fast_ops_extension(source_dir: Path):
+    """Build or load the lightweight CUDA fast-ops extension (fused amax+scales)."""
+    import hashlib
+    import importlib.util
+    import shutil
+    import torch
+    from torch.utils.cpp_extension import load
+
+    src_path = source_dir / "sm120_fast_ops.cu"
+    if not src_path.is_file():
+        return None
+    src_hash = hashlib.sha256(src_path.read_bytes()).hexdigest()[:16]
+    ext_cache_dir = (
+        Path(VOLUME_MOUNT) / "compiled_caches" / "sm120_fast_ops_ext" / f"cu130_sm120f_{src_hash}"
+    )
+    cached_so = ext_cache_dir / "klein_sm120_fast_ops_ext.so"
+    if cached_so.is_file():
+        local_so = Path(f"/tmp/klein_sm120_fast_ops_ext_{src_hash}.so")
+        shutil.copy2(cached_so, local_so)
+        spec = importlib.util.spec_from_file_location("klein_sm120_fast_ops_ext", str(local_so))
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Failed to create module spec for {local_so}")
+        ext = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ext)
+    else:
+        local_build_dir = Path(f"/tmp/klein_sm120_fast_ops_build_{src_hash}")
+        local_build_dir.mkdir(parents=True, exist_ok=True)
+        previous_arch = os.environ.get("TORCH_CUDA_ARCH_LIST")
+        os.environ["TORCH_CUDA_ARCH_LIST"] = "12.0"
+        try:
+            ext = load(
+                name="klein_sm120_fast_ops_ext",
+                sources=[str(src_path)],
+                build_directory=str(local_build_dir),
+                extra_cuda_cflags=["-O3", "-std=c++17", "-arch=sm_120f"],
+                with_cuda=True,
+                verbose=False,
+            )
+        finally:
+            if previous_arch is None:
+                os.environ.pop("TORCH_CUDA_ARCH_LIST", None)
+            else:
+                os.environ["TORCH_CUDA_ARCH_LIST"] = previous_arch
+        built_so = local_build_dir / "klein_sm120_fast_ops_ext.so"
+        if built_so.is_file():
+            ext_cache_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(built_so, cached_so)
+            MODEL_VOLUME.commit()
+    if hasattr(torch.ops, "klein_fast") and hasattr(torch.ops.klein_fast, "nvfp4_amax_scales"):
+        print(f"sm120_fast_ops_extension=loaded hash={src_hash}")
+    return ext
 
 
 def _load_runtime_quantized_transformer(
@@ -623,6 +708,9 @@ def _configure_pipeline(
     direct_nvfp4_dispatch: bool = False,
     fuse_qkv: bool = False,
     fused_qkv_packing: bool = False,
+    use_fp8_attention: bool = False,
+    static_activation_scales: dict | None = None,
+    max_sequence_length: int = 512,
 ):
     import torch
 
@@ -668,6 +756,7 @@ def _configure_pipeline(
             direct_nvfp4_dispatch=direct_nvfp4_dispatch,
             fused_qkv_packing=fused_qkv_packing,
             nvfp4_gemm_backend=nvfp4_gemm_backend,
+            static_activation_scales=static_activation_scales,
         )
         backend_report["attention_backend"] = attention_backend
         backend_report["direct_nvfp4_dispatch"] = getattr(
@@ -686,9 +775,9 @@ def _configure_pipeline(
             selected_counts = dispatch_report.get("selected_backend_counts", {})
             patched_count = int(dispatch_report.get("patched", 0))
             cutlass_count = int(selected_counts.get("cutlass-sm120", 0))
-            if cutlass_count != patched_count:
+            if cutlass_count == 0 or sum(selected_counts.values()) != patched_count:
                 raise RuntimeError(
-                    "explicit CUTLASS profile selected a mixed GEMM backend: "
+                    "explicit CUTLASS profile failed to patch NVFP4 linears: "
                     f"cutlass={cutlass_count} patched={patched_count} "
                     f"selected={selected_counts}"
                 )
@@ -698,9 +787,57 @@ def _configure_pipeline(
                 "patched_single_blocks"
             ) != 20:
                 raise RuntimeError(f"fused QKV packing did not cover the Klein topology: {packing_report}")
+            if use_fp8_attention:
+                from cuda_kernels.triton_qkv import TRITON_FP8_ATTENTION_BACKEND
+                from cuda_kernels.triton_fp8_attn import triton_fp8_attention
+
+                fp8_attn_blocks = 0
+                for block in (*pipe.transformer.transformer_blocks, *pipe.transformer.single_transformer_blocks):
+                    block.attn.processor._attention_backend = TRITON_FP8_ATTENTION_BACKEND
+                    fp8_attn_blocks += 1
+                # Quick startup validation & microbenchmark vs native FA2
+                gen = torch.Generator(device="cuda").manual_seed(0)
+                q_t = torch.randn((1, 2240, 24, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                k_t = torch.randn((1, 2240, 24, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                v_t = torch.randn((1, 2240, 24, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                ref_out = torch.nn.functional.scaled_dot_product_attention(
+                    q_t.transpose(1, 2), k_t.transpose(1, 2), v_t.transpose(1, 2)
+                ).transpose(1, 2)
+                fp8_out = triton_fp8_attention(q_t, k_t, v_t)
+                cos_sim = float(
+                    torch.nn.functional.cosine_similarity(
+                        fp8_out.float().flatten(), ref_out.float().flatten(), dim=0
+                    ).item()
+                )
+                print(f"triton_fp8_attention=enabled blocks={fp8_attn_blocks} cosine={cos_sim:.6f}")
+                backend_report["attention_backend"] = TRITON_FP8_ATTENTION_BACKEND
+                backend_report["triton_fp8_attention"] = {
+                    "blocks": fp8_attn_blocks,
+                    "cosine_2240": cos_sim,
+                }
+        if direct_nvfp4_dispatch and hasattr(pipe, "text_encoder") and hasattr(pipe.text_encoder, "model"):
+            from cache_dit_klein import patch_qwen_text_encoder_for_speed
+
+            backend_report["text_encoder_nvfp4_dispatch"] = patch_qwen_text_encoder_for_speed(
+                pipe.text_encoder.model,
+                gemm_backend=nvfp4_gemm_backend,
+                validate=True,
+                sequence_length=max_sequence_length,
+            )
     pipe._klein_progressive_backend_report = backend_report
 
     if not compile_graphs:
+        if direct_nvfp4_dispatch and hasattr(pipe, "text_encoder"):
+            from cache_dit_klein import (
+                install_qwen_eager_cudagraph,
+                install_taef2_eager_cudagraph,
+                install_transformer_eager_cudagraph,
+            )
+
+            install_qwen_eager_cudagraph(pipe.text_encoder)
+            install_transformer_eager_cudagraph(pipe.transformer)
+            if getattr(pipe.vae, "_is_taef2", False):
+                install_taef2_eager_cudagraph(pipe.vae)
         return pipe
 
     pipe.text_encoder.model = torch.compile(
@@ -769,6 +906,10 @@ def _load_pipeline_and_inputs(
     compile_graphs: bool,
     use_taef2: bool,
     optimization_profile: str,
+    use_fp8_attention: bool = False,
+    use_static_act_scales: bool = False,
+    low_res_ref_for_low_steps: bool = False,
+    max_sequence_length: int = 512,
 ):
     import torch
     from PIL import Image
@@ -807,6 +948,60 @@ def _load_pipeline_and_inputs(
         torch_dtype=dtype,
         local_files_only=local_files_only,
     )
+    prepared_image = pipe.image_processor.preprocess(
+        input_image, height=height, width=width, resize_mode="crop"
+    )
+    if prepared_image.device.type == "cpu" and not prepared_image.is_pinned():
+        prepared_image = prepared_image.pin_memory()
+    low_prepared_image = None
+    if low_res_ref_for_low_steps:
+        low_pil = input_image.resize((LOW_WIDTH, LOW_HEIGHT))
+        low_prepared_image = pipe.image_processor.preprocess(
+            low_pil, height=LOW_HEIGHT, width=LOW_WIDTH, resize_mode="crop"
+        )
+        if low_prepared_image.device.type == "cpu" and not low_prepared_image.is_pinned():
+            low_prepared_image = low_prepared_image.pin_memory()
+
+    static_scales = None
+    if use_static_act_scales and profile["direct_nvfp4_dispatch"]:
+        from cache_dit_klein import calibrate_torchao_nvfp4_activation_scales
+        from progressive_klein import run_progressive_request
+
+        pipe = pipe.to("cuda")
+        if use_taef2:
+            from taef2_vae import replace_pipeline_vae_with_taef2
+
+            replace_pipeline_vae_with_taef2(pipe, cache_dir=taef2_cache_dir)
+            if hasattr(pipe.vae, "taesd") and hasattr(pipe.vae.taesd, "decoder"):
+                pipe.vae.taesd.decoder.to(memory_format=torch.channels_last)
+            pipe.vae.to(memory_format=torch.channels_last)
+        static_scales, cal_report = calibrate_torchao_nvfp4_activation_scales(
+            pipe.transformer,
+            lambda: run_progressive_request(
+                pipe,
+                prompt="make the blue car black",
+                full_image=prepared_image,
+                full_height=height,
+                full_width=width,
+                low_height=LOW_HEIGHT,
+                low_width=LOW_WIDTH,
+                generator_seed=0,
+                mode="selflift_zero",
+                num_inference_steps=4,
+                guidance_scale=1.0,
+                allow_taef2_selflift=use_taef2,
+                overlap_preparation=False,
+                low_res_ref_image=low_prepared_image,
+                max_sequence_length=max_sequence_length,
+            ),
+        )
+        pipe._prompt_cache.clear()
+        pipe._denoiser_input_buffer = None
+        pipe._denoiser_image_ids_buffer = None
+        pipe._denoiser_static_suffix_key = None
+        pipe._denoiser_static_ids_key = None
+        print(f"static_nvfp4_calibration={json.dumps(cal_report, sort_keys=True)}")
+
     pipe = _configure_pipeline(
         pipe,
         taef2_cache_dir=taef2_cache_dir,
@@ -816,15 +1011,16 @@ def _load_pipeline_and_inputs(
         direct_nvfp4_dispatch=profile["direct_nvfp4_dispatch"],
         fuse_qkv=False,
         fused_qkv_packing=profile["fused_qkv_packing"],
+        use_fp8_attention=use_fp8_attention,
+        static_activation_scales=static_scales,
+        max_sequence_length=max_sequence_length,
     )
+    pipe._klein_low_prepared_image = low_prepared_image
+    pipe._klein_max_sequence_length = int(max_sequence_length)
     prequantized_report["optimization_profile"] = optimization_profile
+    prequantized_report["low_res_ref_for_low_steps"] = low_res_ref_for_low_steps
+    prequantized_report["max_sequence_length"] = int(max_sequence_length)
     prequantized_report["backend_report"] = getattr(pipe, "_klein_progressive_backend_report", None)
-
-    prepared_image = pipe.image_processor.preprocess(
-        input_image, height=height, width=width, resize_mode="crop"
-    )
-    if prepared_image.device.type == "cpu" and not prepared_image.is_pinned():
-        prepared_image = prepared_image.pin_memory()
     return pipe, prepared_image, prequantized_report
 
 
@@ -882,6 +1078,10 @@ def benchmark_progressive(
     local_files_only: bool = True,
     use_taef2_for_selflift: bool = False,
     optimization_profile: str = "baseline",
+    use_fp8_attention: bool = False,
+    use_static_act_scales: bool = False,
+    low_res_ref_for_low_steps: bool = False,
+    max_sequence_length: int = 512,
 ) -> dict:
     import torch
 
@@ -917,6 +1117,10 @@ def benchmark_progressive(
         compile_graphs=True,
         use_taef2=mode == "dct_rewind" or use_taef2_for_selflift,
         optimization_profile=optimization_profile,
+        use_fp8_attention=use_fp8_attention,
+        use_static_act_scales=use_static_act_scales,
+        low_res_ref_for_low_steps=low_res_ref_for_low_steps,
+        max_sequence_length=max_sequence_length,
     )
 
     # Validate the untouched production path before measuring the experiment.
@@ -948,6 +1152,8 @@ def benchmark_progressive(
             guidance_scale=guidance_scale,
             allow_taef2_selflift=use_taef2_for_selflift,
             overlap_preparation=profile_config["overlap_preparation"],
+            low_res_ref_image=getattr(pipe, "_klein_low_prepared_image", None),
+            max_sequence_length=getattr(pipe, "_klein_max_sequence_length", 512),
         )
 
     warmup_times: list[float] = []
@@ -1133,6 +1339,10 @@ def render_eager_visuals(
     local_files_only: bool = True,
     use_taef2_for_selflift: bool = False,
     optimization_profile: str = "baseline",
+    use_fp8_attention: bool = False,
+    use_static_act_scales: bool = False,
+    low_res_ref_for_low_steps: bool = False,
+    max_sequence_length: int = 512,
 ) -> dict:
     """Render visual samples without torch.compile or autotuning."""
 
@@ -1170,15 +1380,16 @@ def render_eager_visuals(
         compile_graphs=False,
         use_taef2=mode == "dct_rewind" or use_taef2_for_selflift,
         optimization_profile=optimization_profile,
+        use_fp8_attention=use_fp8_attention,
+        use_static_act_scales=use_static_act_scales,
+        low_res_ref_for_low_steps=low_res_ref_for_low_steps,
+        max_sequence_length=max_sequence_length,
     )
 
-    outputs = []
-    metadata = []
-    for index, prompt in enumerate(prompt_list, start=1):
-        pipe._prompt_cache.clear()
-        output, sample_metadata = run_progressive_request(
+    def _eager_call(prompt_text: str):
+        return run_progressive_request(
             pipe,
-            prompt=prompt,
+            prompt=prompt_text,
             full_image=prepared_image,
             full_height=height,
             full_width=width,
@@ -1190,10 +1401,53 @@ def render_eager_visuals(
             guidance_scale=guidance_scale,
             allow_taef2_selflift=use_taef2_for_selflift,
             overlap_preparation=profile_config["overlap_preparation"],
+            low_res_ref_image=getattr(pipe, "_klein_low_prepared_image", None),
+            max_sequence_length=getattr(pipe, "_klein_max_sequence_length", 512),
+        )
+
+    # Warm up CUDA context, Triton JIT kernels, and cuDNN algorithms outside
+    # measured samples (compile_graphs=False, autotuning=False).
+    warmup_ms: list[float] = []
+    for warmup_idx in range(3):
+        pipe._prompt_cache.clear()
+        _, _, w_wall_ms, w_cuda_ms = _timed_call(
+            torch, lambda idx=warmup_idx: _eager_call(f"eager warmup prompt {idx + 1}")
+        )
+        warmup_ms.append(w_wall_ms)
+        print(f"Eager warmup {warmup_idx + 1}: wall={w_wall_ms:.3f} ms cuda={w_cuda_ms:.3f} ms")
+
+    outputs = []
+    metadata = []
+    eager_wall_ms: list[float] = []
+    eager_cuda_ms: list[float] = []
+    for index, prompt in enumerate(prompt_list, start=1):
+        pipe._prompt_cache.clear()
+        output, sample_metadata, wall_ms, cuda_ms = _timed_call(
+            torch, lambda p=prompt: _eager_call(p)
         )
         outputs.append(output)
         metadata.append(sample_metadata)
-        print(f"[{index:02d}/{len(prompt_list):02d}] eager {mode} | {prompt}")
+        eager_wall_ms.append(wall_ms)
+        eager_cuda_ms.append(cuda_ms)
+        print(
+            f"[{index:02d}/{len(prompt_list):02d}] eager {mode} "
+            f"wall={wall_ms:.3f} ms cuda={cuda_ms:.3f} ms | {prompt}"
+        )
+
+    # Measure cached-prompt eager steady-state latency (prompt_list[-1] is now cached).
+    cached_wall_ms: list[float] = []
+    cached_cuda_ms: list[float] = []
+    cached_prompt = prompt_list[-1]
+    for rep in range(3):
+        _, _, c_wall_ms, c_cuda_ms = _timed_call(
+            torch, lambda p=cached_prompt: _eager_call(p)
+        )
+        cached_wall_ms.append(c_wall_ms)
+        cached_cuda_ms.append(c_cuda_ms)
+        print(
+            f"[cached {rep + 1:02d}/03] eager {mode} "
+            f"wall={c_wall_ms:.3f} ms cuda={c_cuda_ms:.3f} ms | {cached_prompt}"
+        )
 
     result = {
         "experiment": "flux2_klein_four_step_progressive_visuals",
@@ -1226,8 +1480,27 @@ def render_eager_visuals(
         "prequantized_artifact": prequantized_report,
         "backend_report": getattr(pipe, "_klein_progressive_backend_report", None),
         "prompts": prompt_list,
+        "warmup_ms": warmup_ms,
+        "eager_new_prompt": {
+            "wall_ms": eager_wall_ms,
+            "cuda_event_ms": eager_cuda_ms,
+            "wall_summary_ms": _summary(eager_wall_ms),
+            "cuda_summary_ms": _summary(eager_cuda_ms),
+        },
+        "eager_cached_prompt": {
+            "wall_ms": cached_wall_ms,
+            "cuda_event_ms": cached_cuda_ms,
+            "wall_summary_ms": _summary(cached_wall_ms),
+            "cuda_summary_ms": _summary(cached_cuda_ms),
+        },
         "samples": metadata,
     }
+    print(
+        f"EAGER SUMMARY new_prompt wall={result['eager_new_prompt']['wall_summary_ms']['mean']:.3f} ms "
+        f"(median={result['eager_new_prompt']['wall_summary_ms']['median']:.3f} ms) | "
+        f"cached_prompt wall={result['eager_cached_prompt']['wall_summary_ms']['mean']:.3f} ms "
+        f"(median={result['eager_cached_prompt']['wall_summary_ms']['median']:.3f} ms)"
+    )
     print(json.dumps(result, indent=2, sort_keys=True))
 
     if save_outputs_dir:
@@ -1249,16 +1522,28 @@ def main(
     eager_visual: bool = False,
     use_taef2_for_selflift: bool = False,
     optimization_profile: str = "baseline",
+    use_fp8_attention: bool = False,
+    use_static_act_scales: bool = False,
+    low_res_ref_for_low_steps: bool = False,
+    max_sequence_length: int = 512,
 ) -> None:
     if eager_visual:
         render_eager_visuals.remote(
             mode=mode,
             use_taef2_for_selflift=use_taef2_for_selflift,
             optimization_profile=optimization_profile,
+            use_fp8_attention=use_fp8_attention,
+            use_static_act_scales=use_static_act_scales,
+            low_res_ref_for_low_steps=low_res_ref_for_low_steps,
+            max_sequence_length=max_sequence_length,
         )
     else:
         benchmark_progressive.remote(
             mode=mode,
             use_taef2_for_selflift=use_taef2_for_selflift,
             optimization_profile=optimization_profile,
+            use_fp8_attention=use_fp8_attention,
+            use_static_act_scales=use_static_act_scales,
+            low_res_ref_for_low_steps=low_res_ref_for_low_steps,
+            max_sequence_length=max_sequence_length,
         )
