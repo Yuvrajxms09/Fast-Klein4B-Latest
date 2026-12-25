@@ -1,10 +1,10 @@
-"""Environment-agnostic standalone runner for V3_65ms FLUX.2 Klein 4B (576x384, 4-step eager).
+"""Environment-agnostic standalone runner for Klein Fastest (~65 ms) FLUX.2 Klein 4B (576x384, 4-step eager).
 
 Runs on any Linux + CUDA 13.0+ NVIDIA RTX PRO 6000 Blackwell (SM120) environment
 without requiring Modal.
 
 Usage:
-    python3 v3_65ms_pipeline.py \\
+    python3 -m klein_fastest.pipeline \\
         --model-dir /path/to/flux2-klein-4b \\
         --image inputs/blue_car_resize.jpeg \\
         --prompt "make the blue car black" \\
@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 DIFFUSERS_SRC = REPO_ROOT / "vendor" / "diffusers" / "src"
@@ -108,16 +108,16 @@ def build_sm120_extensions(
     return ext
 
 
-def load_v3_65ms_pipeline(
+def load_klein_fastest_pipeline(
     *,
     model_dir: str,
     cutlass_dir: str = "/root/cutlass",
     taef2_cache_dir: str | None = None,
     hf_token: str | None = None,
 ):
-    """Load and initialize the finalized V3_65ms (fix2_step3_reuse) pipeline."""
+    """Load and initialize the finalized Klein Fastest (~65 ms) pipeline."""
     import torch
-    from cache_dit_klein import (
+    from klein_fastest.optimizations import (
         calibrate_torchao_nvfp4_activation_scales,
         fuse_qwen3_qkv_and_gate_up,
         install_fused_double_block_adaln,
@@ -129,14 +129,14 @@ def load_v3_65ms_pipeline(
         prepare_transformer_for_speed,
     )
     from cuda_kernels.triton_qkv import SAGE_ATTENTION_BACKEND
-    from klein_pipeline import Flux2KleinPipeline
-    from klein_step_helpers import (
+    from klein_fastest.flux_pipeline import Flux2KleinPipeline
+    from klein_fastest.step_reuse import (
         _install_multistep_reuse,
         _load_prequantized_components,
         _load_runtime_quantized_transformer,
         _run_4step_multistep,
     )
-    from taef2_vae import replace_pipeline_vae_with_taef2
+    from klein_fastest.vae import replace_pipeline_vae_with_taef2
 
     torch.set_grad_enabled(False)
     torch.set_float32_matmul_precision("high")
@@ -230,7 +230,7 @@ def load_v3_65ms_pipeline(
     )
     install_fused_qwen_rmsnorm_nvfp4(pipe.text_encoder.model, validate=True)
 
-    # V3_65ms: Step 1 Full | Step 2 Full (s2_skip=0) | Step 3 Reused | Step 4 Full (s4_skip=0)
+    # Klein Fastest: Step 1 Full | Step 2 Full (s2_skip=0) | Step 3 Reused | Step 4 Full (s4_skip=0)
     _install_multistep_reuse(pipe.transformer, s2_skip=0, s4_skip=0)
 
     install_qwen_eager_cudagraph(pipe.text_encoder)
@@ -240,21 +240,21 @@ def load_v3_65ms_pipeline(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run V3_65ms FLUX.2 Klein 4B (576x384, 4-step eager)")
+    parser = argparse.ArgumentParser(description="Run Klein Fastest (~65 ms) FLUX.2 Klein 4B (576x384, 4-step eager)")
     parser.add_argument("--model-dir", required=True, help="Local path to flux2-klein-4b model directory")
     parser.add_argument("--image", default=str(REPO_ROOT / "inputs" / "blue_car_resize.jpeg"))
     parser.add_argument("--prompt", default="make the blue car black")
-    parser.add_argument("--output", default="v3_65ms_output.png")
+    parser.add_argument("--output", default="klein_fastest_output.png")
     parser.add_argument("--cutlass-dir", default="/root/cutlass", help="Path to CUTLASS v4.5.2 checkout")
     parser.add_argument("--warmup", type=int, default=3)
     args = parser.parse_args()
 
     import torch
     from PIL import Image
-    from comfy_image_preprocess import prepare_pil_for_klein
-    from klein_step_helpers import _run_4step_multistep
+    from klein_fastest.preprocess import prepare_pil_for_klein
+    from klein_fastest.step_reuse import _run_4step_multistep
 
-    pipe = load_v3_65ms_pipeline(model_dir=args.model_dir, cutlass_dir=args.cutlass_dir)
+    pipe = load_klein_fastest_pipeline(model_dir=args.model_dir, cutlass_dir=args.cutlass_dir)
     raw_pil = Image.open(args.image).convert("RGB")
     pil_img = prepare_pil_for_klein(raw_pil, width=576, height=384, mode="center_crop", upscale_method="lanczos")
     prep = pipe.image_processor.preprocess(pil_img, height=384, width=576, resize_mode="crop")
@@ -272,7 +272,7 @@ def main() -> None:
     torch.cuda.synchronize()
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     img.save(args.output)
-    print(f"V3_65ms done in {elapsed_ms:.2f} ms -> {args.output}")
+    print(f"Klein Fastest inference time: {elapsed_ms:.2f} ms -> {args.output}")
 
 
 if __name__ == "__main__":

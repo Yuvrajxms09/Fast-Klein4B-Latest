@@ -16,7 +16,7 @@ HF_SECRET = modal.Secret.from_name("huggingface-secret")
 
 
 def _workspace_root() -> Path:
-    return Path(__file__).resolve().parent
+    return Path(__file__).resolve().parent.parent
 
 
 REFERENCE_AO_REVISION = "5f2baf9d575cf732362594c998c399902942531f"
@@ -78,6 +78,9 @@ else:
         f"&& git -C /root/ao checkout --quiet {REFERENCE_AO_REVISION}"
     )
 image = image.run_commands("USE_CPP=0 pip install --no-build-isolation --no-deps -e /root/ao")
+_INPUTS_DIR = _workspace_root() / "inputs"
+if _INPUTS_DIR.is_dir():
+    image = image.add_local_dir(str(_INPUTS_DIR), remote_path="/root/eval_inputs", copy=True)
 
 MODEL_VOLUME = modal.Volume.from_name("flux2-klein-4b-diffusers-assets", create_if_missing=False)
 VOLUME_MOUNT = "/mnt/flux2-klein-4b-assets"

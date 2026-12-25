@@ -1082,7 +1082,7 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
         if generator is not None and not isinstance(generator, torch.Generator):
             raise ValueError("Full backend path expects a single torch.Generator or None")
 
-        from cache_dit_klein import KleinGenerateConfig
+        from klein_fastest.optimizations import KleinGenerateConfig
 
         seed = -1
         if generator is not None:

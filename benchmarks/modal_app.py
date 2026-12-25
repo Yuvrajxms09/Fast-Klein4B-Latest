@@ -1,25 +1,18 @@
-"""Production 4-preset parallel Modal evaluation runner for FLUX.2 Klein 4B (576x384, 4-step eager, seq=256).
-
-Finalized Presets (all full-res 576x384, compile_graphs=False, 0s compile, NO SelfLift,
-CUTLASS SM120 NVFP4 + 1.15x pin + fused single/double AdaLN/SwiGLU + fused Qwen3 RMSNorm + SageAttention2):
-
-- V1_57ms          (~57.65 ms): Step 1 Full | Step 2 40% single skip (8/20)  | Step 3 Reused (1.35ms) | Step 4 10% single skip (2/20)
-- V2_61ms          (~60.94 ms): Step 1 Full | Step 2 30% single skip (6/20)  | Step 3 Reused (1.35ms) | Step 4 100% Full
-- V3_65ms          (~64.71 ms): Step 1 Full | Step 2 100% Full               | Step 3 Reused (1.35ms) | Step 4 100% Full
-- V0_baseline_82ms (~82.25 ms): Steps 1, 2, 3, 4 100% Full (zero-skip highest-quality reference)
+"""Modal app and benchmark runner for Klein Fastest (~65 ms) FLUX.2 Klein 4B (576x384, 4-step eager).
 
 Usage:
-    # Run default 4-image x 2-prompt suite across all 4 presets in parallel:
-    modal run --detach eval_4presets_runner.py --run-tag default_eval
+    # Run on default 4-image x 2-prompt suite:
+    modal run --detach benchmarks/modal_app.py --run-tag klein_fastest_verify
 
-    # Run custom image/prompt list (paths relative to inputs/ or /root/eval_inputs/):
-    modal run --detach eval_4presets_runner.py --run-tag my_batch --spec-json /path/to/spec.json
+    # Deploy to Modal workspace:
+    modal deploy benchmarks/modal_app.py
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -28,9 +21,11 @@ import modal
 
 if Path("/root/klein4B").is_dir() and "/root/klein4B" not in sys.path:
     sys.path.insert(0, "/root/klein4B")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from fullres_eager_benchmark import EVAL_SUITE, _slug, image as FULLRES_IMAGE
-from modal_runtime import (
+from benchmarks.modal_runtime import (
     HF_SECRET,
     MODEL_VOLUME,
     PREQUANTIZED_REPO_ID,
@@ -42,20 +37,49 @@ from modal_runtime import (
     _prepare_modal_runtime,
     _summary,
     _timed_call,
+    image as MODAL_IMAGE,
 )
-from sweep_6configs_step_skip import _install_multistep_reuse, _run_4step_multistep
 
-PRESETS_APP = modal.App("klein4b-4presets-eval-runner")
-app = PRESETS_APP
+app = modal.App("klein-fastest-65ms")
 
-# (preset_name, s2_single_skip, s4_single_skip, reuse_step3)
-PRESET_DEFS: dict[str, tuple[int, int, bool]] = {
-    "V1_57ms": (8, 2, True),
-    "V2_61ms": (6, 0, True),
-    "V3_65ms": (0, 0, True),
-    "V0_baseline_82ms": (0, 0, False),
-    "prev_best_step2_65ms": (20, 4, False),
-}
+EVAL_SUITE: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "blue_car",
+        "/root/eval_inputs/blue_car_resize.jpeg",
+        (
+            "make the blue car black",
+            "put the blue car in a night scene",
+        ),
+    ),
+    (
+        "bird",
+        "/root/eval_inputs/bird_reference.jpg",
+        (
+            "change the color of the bird to pink",
+            "make it night time in the image",
+        ),
+    ),
+    (
+        "deadpool",
+        "/root/eval_inputs/deadpool_reference.jpg",
+        (
+            "change the red suit to blue",
+            "make it night time in the image",
+        ),
+    ),
+    (
+        "portrait",
+        "/root/eval_inputs/portrait_reference.jpg",
+        (
+            "make him wear black sunglasses",
+            "make him bald",
+        ),
+    ),
+)
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:48]
 
 
 def _default_spec() -> list[dict[str, str]]:
@@ -66,25 +90,23 @@ def _default_spec() -> list[dict[str, str]]:
     return items
 
 
-@PRESETS_APP.function(
-    image=FULLRES_IMAGE,
+@app.function(
+    image=MODAL_IMAGE,
     gpu="RTX-PRO-6000",
     timeout=45 * 60,
     volumes={VOLUME_MOUNT: MODEL_VOLUME},
     secrets=[HF_SECRET],
 )
-def run_preset_eval(
-    preset_name: str,
-    run_tag: str,
-    spec_items: list[dict[str, str]],
+def run_inference(
+    run_tag: str = "klein_fastest_verify",
+    spec_items: list[dict[str, str]] | None = None,
     preprocess_mode: str = "center_crop",
-) -> dict:
+) -> dict[str, Any]:
     import torch
     from PIL import Image
 
-    if preset_name not in PRESET_DEFS:
-        raise ValueError(f"unknown preset {preset_name!r}; expected one of {sorted(PRESET_DEFS)}")
-    s2_skip, s4_skip, reuse_step3 = PRESET_DEFS[preset_name]
+    if not spec_items:
+        spec_items = _default_spec()
 
     torch.set_grad_enabled(False)
     torch.set_float32_matmul_precision("high")
@@ -92,9 +114,9 @@ def run_preset_eval(
     torch.backends.cudnn.allow_tf32 = True
 
     _prepare_modal_runtime()
-    from comfy_image_preprocess import prepare_pil_for_klein
-    from klein_pipeline import Flux2KleinPipeline
-    from cache_dit_klein import (
+    from cuda_kernels.triton_qkv import SAGE_ATTENTION_BACKEND
+    from klein_fastest.flux_pipeline import Flux2KleinPipeline
+    from klein_fastest.optimizations import (
         calibrate_torchao_nvfp4_activation_scales,
         fuse_qwen3_qkv_and_gate_up,
         install_fused_double_block_adaln,
@@ -105,7 +127,9 @@ def run_preset_eval(
         patch_qwen_text_encoder_for_speed,
         prepare_transformer_for_speed,
     )
-    from taef2_vae import replace_pipeline_vae_with_taef2
+    from klein_fastest.preprocess import prepare_pil_for_klein
+    from klein_fastest.step_reuse import _install_multistep_reuse, _run_4step_multistep
+    from klein_fastest.vae import replace_pipeline_vae_with_taef2
 
     dtype = torch.bfloat16
     model_dir = "/mnt/flux2-klein-4b-assets/flux2-klein-4b"
@@ -145,8 +169,7 @@ def run_preset_eval(
         img_key = item["image_key"]
         if img_key in prepared_images:
             continue
-        img_path = item["image_path"]
-        raw_pil = Image.open(img_path).convert("RGB")
+        raw_pil = Image.open(item["image_path"]).convert("RGB")
         if preprocess_mode == "center_crop":
             pil_img = prepare_pil_for_klein(raw_pil, width=576, height=384, mode="center_crop", upscale_method="lanczos")
         else:
@@ -200,8 +223,6 @@ def run_preset_eval(
         low_res_ref_for_low_steps=False,
     )
     install_fused_double_block_adaln(pipe.transformer)
-    from cuda_kernels.triton_qkv import SAGE_ATTENTION_BACKEND
-
     for blk in (*pipe.transformer.transformer_blocks, *pipe.transformer.single_transformer_blocks):
         blk.attn.processor._attention_backend = SAGE_ATTENTION_BACKEND
 
@@ -213,50 +234,17 @@ def run_preset_eval(
         static_activation_scales=qwen_scales,
     )
     install_fused_qwen_rmsnorm_nvfp4(pipe.text_encoder.model, validate=True)
-
-    if reuse_step3:
-        _install_multistep_reuse(pipe.transformer, s2_skip=s2_skip, s4_skip=s4_skip)
-    elif s2_skip > 0:
-        from cache_dit_klein import install_single_block_residual_reuse
-
-        install_single_block_residual_reuse(
-            pipe.transformer,
-            step2_skip=s2_skip,
-            step3_skip=0,
-            step2_double_skip=s4_skip,
-        )
-    else:
-        pipe.transformer._klein_reuse_mode = "full"
+    _install_multistep_reuse(pipe.transformer, s2_skip=0, s4_skip=0)
 
     install_qwen_eager_cudagraph(pipe.text_encoder)
     install_transformer_eager_cudagraph(pipe.transformer)
     install_taef2_eager_cudagraph(pipe.vae)
 
-    def _exec(k: str, p: str, st: dict | None = None):
-        if reuse_step3:
-            return _run_4step_multistep(pipe, prompt=p, full_image=prepared_images[k], stage_timings=st)
-        from fullres_eager_benchmark import _run_fullres_4step_request
-
-        return _run_fullres_4step_request(
-            pipe,
-            prompt=p,
-            full_image=prepared_images[k],
-            height=384,
-            width=576,
-            generator_seed=0,
-            num_inference_steps=4,
-            guidance_scale=1.0,
-            overlap_preparation=True,
-            max_sequence_length=256,
-            stage_timings=st,
-            reuse_step_target=2,
-        )
-
     for w in range(3):
         pipe._prompt_cache.clear()
-        _exec(first_key, f"warmup prompt {w}")
+        _run_4step_multistep(pipe, prompt=f"warmup prompt {w}", full_image=prepared_images[first_key])
 
-    out_dir = Path("/mnt/flux2-klein-4b-assets/bench_outputs_4presets") / run_tag / preset_name
+    out_dir = Path("/mnt/flux2-klein-4b-assets/bench_outputs_klein_fastest") / run_tag
     out_dir.mkdir(parents=True, exist_ok=True)
     wall_ms: list[float] = []
     records: list[dict[str, Any]] = []
@@ -266,7 +254,10 @@ def run_preset_eval(
         img_key = item["image_key"]
         prompt = item["prompt"]
         pipe._prompt_cache.clear()
-        img, _, w_ms, c_ms = _timed_call(torch, lambda k=img_key, pr=prompt: _exec(k, pr))
+        img, _, w_ms, _ = _timed_call(
+            torch,
+            lambda k=img_key, pr=prompt: _run_4step_multistep(pipe, prompt=pr, full_image=prepared_images[k]),
+        )
         fname = f"{idx:02d}_{img_key}_{_slug(prompt)}.png"
         saved.append((fname, img))
         wall_ms.append(w_ms)
@@ -276,48 +267,38 @@ def run_preset_eval(
                 "image_key": img_key,
                 "prompt": prompt,
                 "filename": fname,
-                "wall_ms": round(w_ms, 3),
-                "cuda_ms": round(c_ms, 3),
+                "inference_ms": round(w_ms, 2),
             }
         )
-        print(f"[{preset_name}] [{idx:02d}/{len(spec_items):02d}] {w_ms:.2f} ms | {img_key} | {prompt}")
+        print(f"[klein_fastest] [{idx:02d}/{len(spec_items):02d}] {w_ms:.2f} ms | {img_key} | {prompt}")
 
-    stage: dict[str, float] = {}
-    pipe._prompt_cache.clear()
-    _exec(first_key, spec_items[0]["prompt"], st=stage)
     for fn, im in saved:
         im.save(out_dir / fn)
+
+    summary = _summary(wall_ms)
     res = {
-        "preset": preset_name,
+        "config": "klein_fastest",
         "run_tag": run_tag,
         "preprocess_mode": preprocess_mode,
-        "s2_skip": s2_skip,
-        "s4_skip": s4_skip,
-        "reuse_step3": reuse_step3,
-        "wall_summary_ms": _summary(wall_ms),
-        "stage_ms": stage,
+        "inference_summary_ms": summary,
         "samples": records,
     }
     (out_dir / "benchmark.json").write_text(json.dumps(res, indent=2, sort_keys=True), encoding="utf-8")
     MODEL_VOLUME.commit()
     print(
-        f"PRESET_DONE [{preset_name}] mean={res['wall_summary_ms']['mean']:.2f}ms "
-        f"median={res['wall_summary_ms']['median']:.2f}ms min={res['wall_summary_ms']['min']:.2f}ms"
+        f"DONE [klein_fastest] mean={summary['mean']:.2f} ms "
+        f"median={summary['median']:.2f} ms min={summary['min']:.2f} ms"
     )
     return res
 
 
-@PRESETS_APP.local_entrypoint()
+@app.local_entrypoint()
 def main(
-    run_tag: str = "default_eval",
+    run_tag: str = "klein_fastest_verify",
     spec_json: str = "",
     preprocess_mode: str = "center_crop",
-    presets: str = "V3_65ms",
 ) -> None:
     spec_items = json.loads(Path(spec_json).read_text(encoding="utf-8")) if spec_json else _default_spec()
-    preset_list = [p.strip() for p in presets.split(",") if p.strip()]
-    args = [(p, run_tag, spec_items, preprocess_mode) for p in preset_list]
-    results = list(run_preset_eval.starmap(args))
-    for r in results:
-        s = r["wall_summary_ms"]
-        print(f"FINAL [{r['preset']:16s}] mean={s['mean']:.2f}ms median={s['median']:.2f}ms min={s['min']:.2f}ms")
+    res = run_inference.remote(run_tag=run_tag, spec_items=spec_items, preprocess_mode=preprocess_mode)
+    s = res["inference_summary_ms"]
+    print(f"Inference time: mean={s['mean']:.2f} ms, median={s['median']:.2f} ms, min={s['min']:.2f} ms")

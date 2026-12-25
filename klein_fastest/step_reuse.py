@@ -1,4 +1,4 @@
-"""Modal-free runtime helpers, model loaders, and Step-3 reuse for V3_65ms FLUX.2 Klein 4B."""
+"""Modal-free runtime helpers, model loaders, and Step-3 reuse for Klein Fastest (~65 ms)."""
 
 from __future__ import annotations
 
