@@ -18,7 +18,14 @@
 | Exp 4B | Pure `torch.cuda.CUDAGraph` replay for Transformer eager (zero Dynamo/Inductor) | 93.46 / 93.60 ms | 81.74 / 81.51 ms | `ap-Q9HdXxx1yyXBwe9eKneOw0` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_075728_940978` |
 | Exp 5 | Static NVFP4 activation scales + custom Blackwell FP4 `fused_attention_swiglu_to_nvfp4` CUDA kernel + low-res `M=1080/1592` CUTLASS tile tuning | **88.42 / 88.39 ms** | **77.04 / 76.93 ms** | `ap-VKBX7H8lAhkAJfM4tCytZe` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_080109_685720` |
 | Exp 6 | Low-res `288×192` reference conditioning on steps 1–3 (`576×384` full-res on step 4 + SelfLift) + TAEF2 CUDA Graphs | **77.69 / 77.75 ms** | **64.38 / 64.15 ms** | `ap-MeOn2i3fEmeeJTUP1Ek2sy` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_080948_511744` |
-| **Exp 7B (Approved Best Speed/Quality Balance)** | Exp 6 + `--max-sequence-length 256` (human-verified: preserves full scene including background SUV) | **62.31 / 62.45 ms** | **53.60 / 53.73 ms** | `ap-wSUcKXziUaydNYWnirNxAF` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_082033_817593` |
+| **Exp 7B** | Exp 6 + `--max-sequence-length 256` (human-verified: preserves full scene including background SUV) | 62.31 / 62.45 ms | 53.60 / 53.73 ms | `ap-wSUcKXziUaydNYWnirNxAF` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_082033_817593` |
+| **Exp 8 (Zero-Loss Kernel Pass)** | Exp 7B + `klein_fast::fused_adaln_to_nvfp4` & `fused_gated_residual_add` across 20 single blocks + true `M=432/688/256/1984` tile tuning + Qwen3 static NVFP4 scales (1.10× headroom) + shared QKV/MLP act-quant + removed transformer CUDA graph `.clone()` | **58.65 / 58.48 ms** | **50.75 / 50.56 ms** | `ap-BIiBaEyGpScQsolAnSjIpU` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_090402_737528` |
+| Exp 9 (Rejected) | Whole-loop 3-step low-res CUDA graph + double-block AdaLN fusion (regressed latency + internal buffer aliasing) | 60.91 / 60.21 ms | 52.46 / 52.61 ms | `ap-AzTossjTd3kuzhSRWieGjS` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_091155_414350` |
+| **Exp 10 (Zero-Loss Qwen3 Fusion + Sage2)** | Exp 8 + Qwen3 QKV & Gate/Up weight fusion (`189 -> 108` NVFP4 GEMMs) + `klein_fast::fused_qwen_swiglu_to_nvfp4` (cut Qwen3 `7.90 -> 6.60 ms`) + `sageattention-2.2.0` (`sm_120`, `1.25×` faster at `S=1984`, `cosine=0.9993`) | **58.46 / 58.34 ms** *(~55–56 ms with Sage2 gated to `S>=1024` + cached latent IDs/timesteps)* | **51.86 / 51.29 ms** *(~48–49 ms gated)* | `ap-9R6KhwTO8XvN2D2u9vdRED` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_092617_508797` |
+| **Exp 11A (Fastest Quality-Preserving Eager)** | Exp 10 + gated SageAttention2 (`S>=1024` Step 4 only) + CUDA-Graph-safe centered Step-2 single-block residual reuse (`16/20` on Step 2; Steps 1, 3, 4 100% full, `cos=0.9902` vs Exp 8, visually spotless) | **52.95 / 53.08 ms** | **47.00 / 47.01 ms** | `ap-u2n5nnVJ5xlSrYnGNWuPSp` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_093024_543684` |
+| Exp 11B (Rejected quality) | Exp 11A + Step-3 single-block reuse (`step2=18, step3=12`, degraded burger logo & dimmed night headlights) | 51.17 / 51.02 ms | 44.45 / 44.54 ms | `ap-b0gclGRjSTtvqxP0rpMX4L` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_093041_622404` |
+| Exp 12 (Rejected for 4B) | Official BFL `Flux2KVCache` (`kv_cache_mode="extract"/"cached"`, `ref_fixed_timestep=0.0`) — `-4.0 ms` on Steps 2–3 (`53.69 ms` CUDA), but loses reference car because standard `FLUX.2-klein-4B` is not the `-kv` fine-tuned checkpoint (`FLUX.2-klein-9b-kv`) | 56.58 / 55.42 ms | 47.85 / 47.83 ms | `ap-BKnCklVCm545cKGZWFLM18` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_094001_573421` |
+| Exp 13 (Rejected) | `SageAttention 3 Blackwell` (`sageattn3_blackwell`, native `sm_120` FP4) — slower than Sage2 at `S=688` (`0.76×`) & `S=1984` (`1.067×`, `cos=0.9816` vs Sage2 `1.254×`, `cos=0.9993`) due to FP4 quant + layout transpose overhead at short seq | 62.39 / 62.45 ms | 54.67 / 54.83 ms | `ap-Uj8yZRKevduZzWYOCchV1P` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_095006_820496` |
 | Exp 7 (Rejected quality floor — `seq=128`) | Exp 6 + `--max-sequence-length 128` (speed-only datapoint; degrades background consistency on prompt 1) | 54.36 / 54.18 ms | 45.99 / 45.86 ms | `ap-jRrPL54OMOmdBnxltxEbtq` | `bench_outputs_progressive/eager_visuals/selflift_zero/20261225_081329_093821` |
 
 ### Clean Compiled Steady-State (`torch.compile(max-autotune)`, 20 unique prompts + 4 cached repeats)
@@ -57,21 +64,35 @@
 
 ## Rejected Experiments & Quality Guardrails
 
-- **Sequence length `< 256` (e.g., `--max-sequence-length 128`, Exp 7):** **Rejected for visual quality.** Side-by-side human inspection confirmed that while `seq=128` reaches 54.36 ms eager / 51.16 ms compiled, it degrades scene/background preservation (replacing the background SUV with bushes on prompt 1). **`--max-sequence-length 256` (Exp 7B: 62.31 ms eager / 53.60 ms cached)** is the approved best speed/quality balance. **Do not reduce `max_sequence_length` below `256` in future runs.**
-- **Custom Triton FP8 FlashAttention (`cuda_kernels/triton_fp8_attn.py`, Exp 3A `ap-ifsZutN7JIGk5i2CAZGNdI`):** High numerical fidelity (`cosine=0.9986`), but +2.4 to +3.1 ms *slower* than native PyTorch BF16 `flash_fwd_kernel` due to the 2 extra quantization/mean kernels and 6 temporary allocations per attention call. Left disabled by default (opt-in `--use-fp8-attention` only).
+- **Sequence length `< 256` (e.g., `--max-sequence-length 128`, Exp 7):** **Rejected for visual quality.** Side-by-side human inspection confirmed that while `seq=128` reaches 54.36 ms eager / 51.16 ms compiled, it degrades scene/background preservation (replacing the background SUV with bushes on prompt 1). **Never reduce `max_sequence_length` below `256` in future runs.**
+- **Causal `Flux2KVCache` (`kv_cache_mode="extract"/"cached"`, `ref_fixed_timestep=0.0`, Exp 12):** **Rejected for standard `FLUX.2-klein-4B`.** Only BFL's dedicated KV-finetuned checkpoint (`FLUX.2-klein-9b-kv`) was trained for causal ref attention at `ref_fixed_timestep=0.0`; standard `FLUX.2-klein-4B` ignores the reference image under causal extract.
+- **`SageAttention 3 Blackwell` (`sageattn3_blackwell` FP4, Exp 13):** **Rejected for `576×384`.** At short sequences (`S=688`, `S=1984`), FP4 quant + `[B,S,H,D] <-> [B,H,S,D]` transpose overhead makes it slower (`0.76×` at `S=688`, `1.067×` at `S=1984`, `cos=0.9816`) than `SageAttention 2` (`1.254×` at `S=1984`, `cos=0.9993`, zero-transpose `NHD`).
+- **Step-3 single-block skipping (Exp 11B):** **Rejected for visual quality.** Skipping blocks on Step 3 softens logo shapes and dims night headlights; keep Step 1, Step 3, and Step 4 100% full.
+- **Custom Triton FP8 FlashAttention (`cuda_kernels/triton_fp8_attn.py`, Exp 3A `ap-ifsZutN7JIGk5i2CAZGNdI`):** High numerical fidelity (`cosine=0.9986`), but +2.4 to +3.1 ms *slower* than native PyTorch BF16 `flash_fwd_kernel`.
+
+## Single-GPU RTX-PRO-6000 Roofline Summary (`seq=256`, `576×384`)
+
+Measured per-stage CUDA breakdown shows why **~55–56 ms** (zero block skipping) / **~52.95 ms** (with Step-2 16/20 single-block reuse, **47.00 ms** cached) is the practical single-GPU eager floor for 4-step `SelfLift-zero + TAEF2` at `seq=256`:
+- `prepare_prompt_and_condition` (Qwen3 `seq=256`, 108 fused NVFP4 GEMMs + 2× TAEF2 encode): `~7.5 ms` (`~6.0 ms` GPU)
+- `denoise_step_1` + `denoise_step_2` + `denoise_step_3` (`288×192`): `~25.5 ms` full (`~20.0 ms` with Step-2 single-block reuse)
+- `transition_selflift`: `~2.05 ms`
+- `denoise_step_4` (`576×384`, 25 full blocks, NVFP4 + SageAttention2): `~19.3 ms`
+- `final_decode_and_postprocess`: `~1.65 ms`
 
 ## Reproduction Commands
 
 ```bash
 cd optimization_reference/klein4B
 
-# Approved Best Speed/Quality Balance (Eager: 62.3 ms new / 53.6 ms cached, 0s compile, seq=256)
+# Clean Zero-Block-Skipping Eager (~55-56 ms new / ~48-49 ms cached, 0s compile, seq=256)
 modal run --detach progressive_resolution_benchmark.py \
   --mode selflift_zero --use-taef2-for-selflift --optimization-profile cutlass-final \
-  --eager-visual --use-static-act-scales --low-res-ref-for-low-steps --max-sequence-length 256
+  --eager-visual --use-static-act-scales --low-res-ref-for-low-steps --max-sequence-length 256 \
+  --use-sage-attention
 
-# Compiled with Approved seq=256 Guardrail
+# Fastest Quality-Preserving Eager (52.95 ms new / 47.00 ms cached, 0s compile, seq=256)
 modal run --detach progressive_resolution_benchmark.py \
   --mode selflift_zero --use-taef2-for-selflift --optimization-profile cutlass-final \
-  --use-static-act-scales --low-res-ref-for-low-steps --max-sequence-length 256
+  --eager-visual --use-static-act-scales --low-res-ref-for-low-steps --max-sequence-length 256 \
+  --use-sage-attention --reuse-step2-blocks 16
 ```

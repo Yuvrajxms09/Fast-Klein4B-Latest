@@ -42,7 +42,6 @@ def _workspace_root() -> Path:
 
 REFERENCE_AO_REVISION = "5f2baf9d575cf732362594c998c399902942531f"
 REFERENCE_AO_SOURCE = _workspace_root() / "vendor" / "ao"
-DIFFUSERS_SOURCE = _workspace_root() / "vendor" / "diffusers"
 
 
 image = (
@@ -79,9 +78,15 @@ image = (
         "https://github.com/NVIDIA/cutlass.git /root/cutlass "
         "&& git -C /root/cutlass sparse-checkout set include tools/util/include"
     )
+    .run_commands(
+        "git clone --quiet --depth 1 https://github.com/thu-ml/SageAttention.git /root/SageAttention "
+        "&& cd /root/SageAttention "
+        "&& CC=gcc CXX=g++ EXT_PARALLEL=4 NVCC_APPEND_FLAGS='--threads 8' MAX_JOBS=16 "
+        "TORCH_CUDA_ARCH_LIST='12.0' pip install --no-build-isolation --no-deps ."
+    )
     .add_local_dir(str(_workspace_root()), remote_path="/root/klein4B", copy=True)
     .add_local_dir(
-        str(DIFFUSERS_SOURCE),
+        str(_workspace_root() / "vendor" / "diffusers"),
         remote_path="/root/diffusers",
         copy=True,
     )
@@ -709,12 +714,20 @@ def _configure_pipeline(
     fuse_qkv: bool = False,
     fused_qkv_packing: bool = False,
     use_fp8_attention: bool = False,
+    use_sage_attention: bool = False,
+    use_sage3_attention: bool = False,
     static_activation_scales: dict | None = None,
+    qwen_static_activation_scales: dict | None = None,
     max_sequence_length: int = 512,
+    low_res_ref_for_low_steps: bool = False,
+    reuse_step2_blocks: int = 0,
+    reuse_step3_blocks: int = 0,
 ):
     import torch
 
     pipe.set_progress_bar_config(disable=True)
+    pipe._cache_image_latent_ids = True
+    pipe._cache_timesteps = True
     pipe = pipe.to("cuda")
     if use_taef2:
         from taef2_vae import replace_pipeline_vae_with_taef2
@@ -757,6 +770,8 @@ def _configure_pipeline(
             fused_qkv_packing=fused_qkv_packing,
             nvfp4_gemm_backend=nvfp4_gemm_backend,
             static_activation_scales=static_activation_scales,
+            max_sequence_length=max_sequence_length,
+            low_res_ref_for_low_steps=low_res_ref_for_low_steps,
         )
         backend_report["attention_backend"] = attention_backend
         backend_report["direct_nvfp4_dispatch"] = getattr(
@@ -787,7 +802,105 @@ def _configure_pipeline(
                 "patched_single_blocks"
             ) != 20:
                 raise RuntimeError(f"fused QKV packing did not cover the Klein topology: {packing_report}")
-            if use_fp8_attention:
+            if use_sage3_attention:
+                from cuda_kernels.triton_qkv import SAGE3_ATTENTION_BACKEND
+                from sageattn3 import sageattn3_blackwell
+
+                sage3_blocks = 0
+                for block in (*pipe.transformer.transformer_blocks, *pipe.transformer.single_transformer_blocks):
+                    block.attn.processor._attention_backend = SAGE3_ATTENTION_BACKEND
+                    sage3_blocks += 1
+                gen = torch.Generator(device="cuda").manual_seed(0)
+                sage3_bench = {}
+                for seq_test in (688, 1984):
+                    q_t = torch.randn((1, 24, seq_test, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                    k_t = torch.randn((1, 24, seq_test, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                    v_t = torch.randn((1, 24, seq_test, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                    ref_out = torch.nn.functional.scaled_dot_product_attention(q_t, k_t, v_t)
+                    s3_out = sageattn3_blackwell(q_t, k_t, v_t, is_causal=False)
+                    cos_sim = float(
+                        torch.nn.functional.cosine_similarity(
+                            s3_out.float().flatten(), ref_out.float().flatten(), dim=0
+                        ).item()
+                    )
+                    for _ in range(5):
+                        _ = torch.nn.functional.scaled_dot_product_attention(q_t, k_t, v_t)
+                        _ = sageattn3_blackwell(q_t, k_t, v_t, is_causal=False)
+                    s1, e1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    s1.record()
+                    for _ in range(30):
+                        _ = torch.nn.functional.scaled_dot_product_attention(q_t, k_t, v_t)
+                    e1.record()
+                    s2, e2 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    s2.record()
+                    for _ in range(30):
+                        _ = sageattn3_blackwell(q_t, k_t, v_t, is_causal=False)
+                    e2.record()
+                    torch.cuda.synchronize()
+                    ref_ms = s1.elapsed_time(e1) / 30.0
+                    s3_ms = s2.elapsed_time(e2) / 30.0
+                    sage3_bench[str(seq_test)] = {
+                        "ref_ms": round(ref_ms, 4),
+                        "sage3_ms": round(s3_ms, 4),
+                        "speedup": round(ref_ms / s3_ms, 3),
+                        "cosine": round(cos_sim, 6),
+                    }
+                print(f"sage3_attention=enabled blocks={sage3_blocks} bench={json.dumps(sage3_bench, sort_keys=True)}")
+                backend_report["attention_backend"] = SAGE3_ATTENTION_BACKEND
+                backend_report["sage3_attention"] = {"blocks": sage3_blocks, "bench": sage3_bench}
+            elif use_sage_attention:
+                from cuda_kernels.triton_qkv import SAGE_ATTENTION_BACKEND
+                from sageattention import sageattn
+
+                sage_blocks = 0
+                for block in (*pipe.transformer.transformer_blocks, *pipe.transformer.single_transformer_blocks):
+                    block.attn.processor._attention_backend = SAGE_ATTENTION_BACKEND
+                    sage_blocks += 1
+                gen = torch.Generator(device="cuda").manual_seed(0)
+                sage_bench = {}
+                for seq_test in (688, 1984):
+                    q_t = torch.randn((1, seq_test, 24, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                    k_t = torch.randn((1, seq_test, 24, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                    v_t = torch.randn((1, seq_test, 24, 128), generator=gen, device="cuda", dtype=torch.bfloat16)
+                    ref_out = torch.nn.functional.scaled_dot_product_attention(
+                        q_t.transpose(1, 2), k_t.transpose(1, 2), v_t.transpose(1, 2)
+                    ).transpose(1, 2)
+                    sage_out = sageattn(q_t, k_t, v_t, tensor_layout="NHD", is_causal=False)
+                    cos_sim = float(
+                        torch.nn.functional.cosine_similarity(
+                            sage_out.float().flatten(), ref_out.float().flatten(), dim=0
+                        ).item()
+                    )
+                    for _ in range(5):
+                        _ = torch.nn.functional.scaled_dot_product_attention(
+                            q_t.transpose(1, 2), k_t.transpose(1, 2), v_t.transpose(1, 2)
+                        )
+                        _ = sageattn(q_t, k_t, v_t, tensor_layout="NHD", is_causal=False)
+                    s1, e1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    s1.record()
+                    for _ in range(30):
+                        _ = torch.nn.functional.scaled_dot_product_attention(
+                            q_t.transpose(1, 2), k_t.transpose(1, 2), v_t.transpose(1, 2)
+                        )
+                    e1.record()
+                    s2, e2 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    s2.record()
+                    for _ in range(30):
+                        _ = sageattn(q_t, k_t, v_t, tensor_layout="NHD", is_causal=False)
+                    e2.record()
+                    torch.cuda.synchronize()
+                    ref_ms = s1.elapsed_time(e1) / 30.0
+                    sage_ms = s2.elapsed_time(e2) / 30.0
+                    sage_bench[str(seq_test)] = {
+                        "ref_ms": round(ref_ms, 4),
+                        "sage_ms": round(sage_ms, 4),
+                        "speedup": round(ref_ms / sage_ms, 3),
+                        "cosine": round(cos_sim, 6),
+                    }
+                print(f"sage_attention=enabled blocks={sage_blocks} bench={json.dumps(sage_bench, sort_keys=True)}")
+                backend_report["attention_backend"] = SAGE_ATTENTION_BACKEND
+                backend_report["sage_attention"] = {"blocks": sage_blocks, "bench": sage_bench}
+            elif use_fp8_attention:
                 from cuda_kernels.triton_qkv import TRITON_FP8_ATTENTION_BACKEND
                 from cuda_kernels.triton_fp8_attn import triton_fp8_attention
 
@@ -823,8 +936,18 @@ def _configure_pipeline(
                 gemm_backend=nvfp4_gemm_backend,
                 validate=True,
                 sequence_length=max_sequence_length,
+                static_activation_scales=qwen_static_activation_scales,
             )
     pipe._klein_progressive_backend_report = backend_report
+
+    if reuse_step2_blocks > 0 or reuse_step3_blocks > 0:
+        from cache_dit_klein import install_single_block_residual_reuse
+
+        backend_report["single_block_residual_reuse"] = install_single_block_residual_reuse(
+            pipe.transformer,
+            step2_skip=reuse_step2_blocks,
+            step3_skip=reuse_step3_blocks,
+        )
 
     if not compile_graphs:
         if direct_nvfp4_dispatch and hasattr(pipe, "text_encoder"):
@@ -907,9 +1030,13 @@ def _load_pipeline_and_inputs(
     use_taef2: bool,
     optimization_profile: str,
     use_fp8_attention: bool = False,
+    use_sage_attention: bool = False,
+    use_sage3_attention: bool = False,
     use_static_act_scales: bool = False,
     low_res_ref_for_low_steps: bool = False,
     max_sequence_length: int = 512,
+    reuse_step2_blocks: int = 0,
+    reuse_step3_blocks: int = 0,
 ):
     import torch
     from PIL import Image
@@ -963,6 +1090,13 @@ def _load_pipeline_and_inputs(
             low_prepared_image = low_prepared_image.pin_memory()
 
     static_scales = None
+    qwen_static_scales = None
+    if profile["direct_nvfp4_dispatch"] and hasattr(pipe, "text_encoder") and hasattr(pipe.text_encoder, "model"):
+        from cache_dit_klein import fuse_qwen3_qkv_and_gate_up
+
+        pipe.text_encoder = pipe.text_encoder.to("cuda")
+        fuse_qwen3_qkv_and_gate_up(pipe.text_encoder.model)
+
     if use_static_act_scales and profile["direct_nvfp4_dispatch"]:
         from cache_dit_klein import calibrate_torchao_nvfp4_activation_scales
         from progressive_klein import run_progressive_request
@@ -995,6 +1129,28 @@ def _load_pipeline_and_inputs(
                 max_sequence_length=max_sequence_length,
             ),
         )
+        if hasattr(pipe, "text_encoder") and hasattr(pipe.text_encoder, "model"):
+            def _calibrate_qwen():
+                for cal_prompt in (
+                    "make the blue car black",
+                    "turn this into a dark rainy cyberpunk night scene with neon reflections",
+                    "add golden hour sunset light and warm dramatic shadows",
+                ):
+                    pipe._prompt_cache.clear()
+                    pipe.encode_prompt(
+                        prompt=cal_prompt,
+                        device="cuda",
+                        num_images_per_prompt=1,
+                        max_sequence_length=max_sequence_length,
+                    )
+
+            raw_qwen_scales, qwen_cal_report = calibrate_torchao_nvfp4_activation_scales(
+                pipe.text_encoder.model,
+                _calibrate_qwen,
+            )
+            # Apply 1.10x headroom so unseen prompts never clip NVFP4 range.
+            qwen_static_scales = {k: v * 1.10 for k, v in raw_qwen_scales.items()}
+            print(f"qwen_static_nvfp4_calibration={json.dumps(qwen_cal_report, sort_keys=True)}")
         pipe._prompt_cache.clear()
         pipe._denoiser_input_buffer = None
         pipe._denoiser_image_ids_buffer = None
@@ -1012,8 +1168,14 @@ def _load_pipeline_and_inputs(
         fuse_qkv=False,
         fused_qkv_packing=profile["fused_qkv_packing"],
         use_fp8_attention=use_fp8_attention,
+        use_sage_attention=use_sage_attention,
+        use_sage3_attention=use_sage3_attention,
         static_activation_scales=static_scales,
+        qwen_static_activation_scales=qwen_static_scales,
         max_sequence_length=max_sequence_length,
+        low_res_ref_for_low_steps=low_res_ref_for_low_steps,
+        reuse_step2_blocks=reuse_step2_blocks,
+        reuse_step3_blocks=reuse_step3_blocks,
     )
     pipe._klein_low_prepared_image = low_prepared_image
     pipe._klein_max_sequence_length = int(max_sequence_length)
@@ -1079,9 +1241,14 @@ def benchmark_progressive(
     use_taef2_for_selflift: bool = False,
     optimization_profile: str = "baseline",
     use_fp8_attention: bool = False,
+    use_sage_attention: bool = False,
+    use_sage3_attention: bool = False,
     use_static_act_scales: bool = False,
     low_res_ref_for_low_steps: bool = False,
     max_sequence_length: int = 512,
+    reuse_step2_blocks: int = 0,
+    reuse_step3_blocks: int = 0,
+    use_kv_cache: bool = False,
 ) -> dict:
     import torch
 
@@ -1118,9 +1285,13 @@ def benchmark_progressive(
         use_taef2=mode == "dct_rewind" or use_taef2_for_selflift,
         optimization_profile=optimization_profile,
         use_fp8_attention=use_fp8_attention,
+        use_sage_attention=use_sage_attention,
+        use_sage3_attention=use_sage3_attention,
         use_static_act_scales=use_static_act_scales,
         low_res_ref_for_low_steps=low_res_ref_for_low_steps,
         max_sequence_length=max_sequence_length,
+        reuse_step2_blocks=reuse_step2_blocks,
+        reuse_step3_blocks=reuse_step3_blocks,
     )
 
     # Validate the untouched production path before measuring the experiment.
@@ -1292,6 +1463,30 @@ def benchmark_progressive(
     }
     print(json.dumps(result, indent=2, sort_keys=True))
 
+    # Post-benchmark stage-by-stage CUDA timing breakdown (zero impact on measured runs).
+    stage_timings_new: dict[str, float] = {}
+    pipe._prompt_cache.clear()
+    run_progressive_request(
+        pipe,
+        prompt=prompt_list[0],
+        full_image=prepared_image,
+        full_height=height,
+        full_width=width,
+        low_height=LOW_HEIGHT,
+        low_width=LOW_WIDTH,
+        generator_seed=generator_seed,
+        mode=mode,
+        num_inference_steps=num_inference_steps,
+        guidance_scale=guidance_scale,
+        allow_taef2_selflift=use_taef2_for_selflift,
+        overlap_preparation=profile_config["overlap_preparation"],
+        low_res_ref_image=getattr(pipe, "_klein_low_prepared_image", None),
+        max_sequence_length=getattr(pipe, "_klein_max_sequence_length", 512),
+        use_kv_cache=use_kv_cache,
+        stage_timings=stage_timings_new,
+    )
+    print(f"STAGE_BREAKDOWN_NEW={json.dumps(stage_timings_new, sort_keys=True)}")
+
     if save_outputs_dir:
         progressive_dir = _save_benchmark_images_after_timing(
             images=progressive_outputs,
@@ -1340,9 +1535,14 @@ def render_eager_visuals(
     use_taef2_for_selflift: bool = False,
     optimization_profile: str = "baseline",
     use_fp8_attention: bool = False,
+    use_sage_attention: bool = False,
+    use_sage3_attention: bool = False,
     use_static_act_scales: bool = False,
     low_res_ref_for_low_steps: bool = False,
     max_sequence_length: int = 512,
+    reuse_step2_blocks: int = 0,
+    reuse_step3_blocks: int = 0,
+    use_kv_cache: bool = False,
 ) -> dict:
     """Render visual samples without torch.compile or autotuning."""
 
@@ -1381,9 +1581,13 @@ def render_eager_visuals(
         use_taef2=mode == "dct_rewind" or use_taef2_for_selflift,
         optimization_profile=optimization_profile,
         use_fp8_attention=use_fp8_attention,
+        use_sage_attention=use_sage_attention,
+        use_sage3_attention=use_sage3_attention,
         use_static_act_scales=use_static_act_scales,
         low_res_ref_for_low_steps=low_res_ref_for_low_steps,
         max_sequence_length=max_sequence_length,
+        reuse_step2_blocks=reuse_step2_blocks,
+        reuse_step3_blocks=reuse_step3_blocks,
     )
 
     def _eager_call(prompt_text: str):
@@ -1403,6 +1607,7 @@ def render_eager_visuals(
             overlap_preparation=profile_config["overlap_preparation"],
             low_res_ref_image=getattr(pipe, "_klein_low_prepared_image", None),
             max_sequence_length=getattr(pipe, "_klein_max_sequence_length", 512),
+            use_kv_cache=use_kv_cache,
         )
 
     # Warm up CUDA context, Triton JIT kernels, and cuDNN algorithms outside
@@ -1503,6 +1708,30 @@ def render_eager_visuals(
     )
     print(json.dumps(result, indent=2, sort_keys=True))
 
+    # Post-benchmark stage-by-stage CUDA timing breakdown (zero impact on measured runs).
+    stage_timings_new: dict[str, float] = {}
+    pipe._prompt_cache.clear()
+    run_progressive_request(
+        pipe,
+        prompt=prompt_list[0],
+        full_image=prepared_image,
+        full_height=height,
+        full_width=width,
+        low_height=LOW_HEIGHT,
+        low_width=LOW_WIDTH,
+        generator_seed=generator_seed,
+        mode=mode,
+        num_inference_steps=num_inference_steps,
+        guidance_scale=guidance_scale,
+        allow_taef2_selflift=use_taef2_for_selflift,
+        overlap_preparation=profile_config["overlap_preparation"],
+        low_res_ref_image=getattr(pipe, "_klein_low_prepared_image", None),
+        max_sequence_length=getattr(pipe, "_klein_max_sequence_length", 512),
+        use_kv_cache=use_kv_cache,
+        stage_timings=stage_timings_new,
+    )
+    print(f"STAGE_BREAKDOWN_NEW={json.dumps(stage_timings_new, sort_keys=True)}")
+
     if save_outputs_dir:
         output_dir = _save_benchmark_images_after_timing(
             images=outputs,
@@ -1523,9 +1752,14 @@ def main(
     use_taef2_for_selflift: bool = False,
     optimization_profile: str = "baseline",
     use_fp8_attention: bool = False,
+    use_sage_attention: bool = False,
+    use_sage3_attention: bool = False,
     use_static_act_scales: bool = False,
     low_res_ref_for_low_steps: bool = False,
     max_sequence_length: int = 512,
+    reuse_step2_blocks: int = 0,
+    reuse_step3_blocks: int = 0,
+    use_kv_cache: bool = False,
 ) -> None:
     if eager_visual:
         render_eager_visuals.remote(
@@ -1533,9 +1767,14 @@ def main(
             use_taef2_for_selflift=use_taef2_for_selflift,
             optimization_profile=optimization_profile,
             use_fp8_attention=use_fp8_attention,
+            use_sage_attention=use_sage_attention,
+            use_sage3_attention=use_sage3_attention,
             use_static_act_scales=use_static_act_scales,
             low_res_ref_for_low_steps=low_res_ref_for_low_steps,
             max_sequence_length=max_sequence_length,
+            reuse_step2_blocks=reuse_step2_blocks,
+            reuse_step3_blocks=reuse_step3_blocks,
+            use_kv_cache=use_kv_cache,
         )
     else:
         benchmark_progressive.remote(
@@ -1543,7 +1782,12 @@ def main(
             use_taef2_for_selflift=use_taef2_for_selflift,
             optimization_profile=optimization_profile,
             use_fp8_attention=use_fp8_attention,
+            use_sage_attention=use_sage_attention,
+            use_sage3_attention=use_sage3_attention,
             use_static_act_scales=use_static_act_scales,
             low_res_ref_for_low_steps=low_res_ref_for_low_steps,
             max_sequence_length=max_sequence_length,
+            reuse_step2_blocks=reuse_step2_blocks,
+            reuse_step3_blocks=reuse_step3_blocks,
+            use_kv_cache=use_kv_cache,
         )

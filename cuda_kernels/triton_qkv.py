@@ -20,6 +20,8 @@ BF16_VALIDATION_RELATIVE_L2 = 0.005
 
 
 TRITON_FP8_ATTENTION_BACKEND = "triton-fp8-sm120"
+SAGE_ATTENTION_BACKEND = "sage-sm120"
+SAGE3_ATTENTION_BACKEND = "sage3-sm120"
 
 
 def _dispatch_attention(
@@ -31,6 +33,32 @@ def _dispatch_attention(
     attention_mask: torch.Tensor | None,
     parallel_config: Any,
 ) -> torch.Tensor:
+    if backend == SAGE3_ATTENTION_BACKEND:
+        if attention_mask is not None or parallel_config is not None:
+            raise ValueError(
+                "SageAttention3 does not support masks or context parallelism"
+            )
+        if query.shape[1] >= 512:
+            from sageattn3 import sageattn3_blackwell
+
+            out = sageattn3_blackwell(
+                query.transpose(1, 2).contiguous(),
+                key.transpose(1, 2).contiguous(),
+                value.transpose(1, 2).contiguous(),
+                is_causal=False,
+            )
+            return out.transpose(1, 2).contiguous()
+        backend = "native"
+    if backend == SAGE_ATTENTION_BACKEND:
+        if attention_mask is not None or parallel_config is not None:
+            raise ValueError(
+                "SageAttention does not support masks or context parallelism"
+            )
+        if query.shape[1] >= 1024:
+            from sageattention import sageattn
+
+            return sageattn(query, key, value, tensor_layout="NHD", is_causal=False)
+        backend = "native"
     if backend == TRITON_FP8_ATTENTION_BACKEND:
         if attention_mask is not None or parallel_config is not None:
             raise ValueError(
@@ -552,6 +580,82 @@ class KleinFusedQKVPackingProcessor:
         self._parallel_config = getattr(fallback, "_parallel_config", None)
         self._fallback_logged = False
 
+    def forward_from_qkv(
+        self,
+        attn: Any,
+        image_qkv: torch.Tensor,
+        text_qkv: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
+        image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+        kv_cache: Any = None,
+        kv_cache_mode: str | None = None,
+        num_ref_tokens: int = 0,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        query, key, value = fused_joint_qkv_rmsnorm_rope_pack(
+            image_qkv,
+            text_qkv,
+            attn.norm_q.weight,
+            attn.norm_k.weight,
+            attn.norm_added_q.weight,
+            attn.norm_added_k.weight,
+            image_rotary_emb[0],
+            image_rotary_emb[1],
+            float(attn.norm_q.eps),
+        )
+        num_txt_tokens = text_qkv.shape[1]
+        if kv_cache_mode == "extract" and kv_cache is not None and num_ref_tokens > 0:
+            ref_start = num_txt_tokens
+            ref_end = num_txt_tokens + num_ref_tokens
+            kv_cache.store(key[:, ref_start:ref_end].clone(), value[:, ref_start:ref_end].clone())
+            q_txt_img = torch.cat([query[:, :ref_start], query[:, ref_end:]], dim=1)
+            attn_txt_img = _dispatch_attention(
+                q_txt_img,
+                key,
+                value,
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            )
+            attn_ref = _dispatch_attention(
+                query[:, ref_start:ref_end],
+                key[:, ref_start:ref_end],
+                value[:, ref_start:ref_end],
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            )
+            joint_output = torch.cat(
+                [attn_txt_img[:, :ref_start], attn_ref, attn_txt_img[:, ref_start:]], dim=1
+            ).flatten(2, 3)
+        elif kv_cache_mode == "cached" and kv_cache is not None:
+            k_ref, v_ref = kv_cache.get()
+            k_all = torch.cat([key[:, :num_txt_tokens], k_ref, key[:, num_txt_tokens:]], dim=1)
+            v_all = torch.cat([value[:, :num_txt_tokens], v_ref, value[:, num_txt_tokens:]], dim=1)
+            joint_output = _dispatch_attention(
+                query,
+                k_all,
+                v_all,
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            ).flatten(2, 3)
+        else:
+            joint_output = _dispatch_attention(
+                query,
+                key,
+                value,
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            ).flatten(2, 3)
+        joint_output = joint_output.to(query.dtype)
+        text_output, image_output = joint_output.split_with_sizes(
+            [num_txt_tokens, image_qkv.shape[1]], dim=1
+        )
+        image_output = attn.to_out[1](attn.to_out[0](image_output))
+        text_output = attn.to_add_out(text_output)
+        return image_output, text_output
+
     def __call__(
         self,
         attn: Any,
@@ -559,6 +663,9 @@ class KleinFusedQKVPackingProcessor:
         encoder_hidden_states: torch.Tensor | None = None,
         attention_mask: torch.Tensor | None = None,
         image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+        kv_cache: Any = None,
+        kv_cache_mode: str | None = None,
+        num_ref_tokens: int = 0,
     ) -> torch.Tensor:
         if (
             encoder_hidden_states is None
@@ -579,36 +686,23 @@ class KleinFusedQKVPackingProcessor:
                 encoder_hidden_states,
                 attention_mask,
                 image_rotary_emb,
+                kv_cache=kv_cache,
+                kv_cache_mode=kv_cache_mode,
+                num_ref_tokens=num_ref_tokens,
             )
 
         image_qkv = attn.to_qkv(hidden_states)
         text_qkv = attn.to_added_qkv(encoder_hidden_states)
-        query, key, value = fused_joint_qkv_rmsnorm_rope_pack(
+        return self.forward_from_qkv(
+            attn,
             image_qkv,
             text_qkv,
-            attn.norm_q.weight,
-            attn.norm_k.weight,
-            attn.norm_added_q.weight,
-            attn.norm_added_k.weight,
-            image_rotary_emb[0],
-            image_rotary_emb[1],
-            float(attn.norm_q.eps),
-        )
-        joint_output = _dispatch_attention(
-            query,
-            key,
-            value,
-            backend=self._attention_backend,
             attention_mask=attention_mask,
-            parallel_config=self._parallel_config,
-        ).flatten(2, 3)
-        joint_output = joint_output.to(query.dtype)
-        text_output, image_output = joint_output.split_with_sizes(
-            [encoder_hidden_states.shape[1], hidden_states.shape[1]], dim=1
+            image_rotary_emb=image_rotary_emb,
+            kv_cache=kv_cache,
+            kv_cache_mode=kv_cache_mode,
+            num_ref_tokens=num_ref_tokens,
         )
-        image_output = attn.to_out[1](attn.to_out[0](image_output))
-        text_output = attn.to_add_out(text_output)
-        return image_output, text_output
 
 
 class KleinFusedSingleQKVPackingProcessor:
@@ -620,17 +714,17 @@ class KleinFusedSingleQKVPackingProcessor:
         self._attention_backend = getattr(fallback, "_attention_backend", None)
         self._parallel_config = getattr(fallback, "_parallel_config", None)
 
-    def __call__(
+    def forward_from_projected(
         self,
         attn: Any,
-        hidden_states: torch.Tensor,
+        projected: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
         image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+        kv_cache: Any = None,
+        kv_cache_mode: str | None = None,
+        num_ref_tokens: int = 0,
+        num_txt_tokens: int = 0,
     ) -> torch.Tensor:
-        if image_rotary_emb is None:
-            return self.fallback(attn, hidden_states, attention_mask, image_rotary_emb)
-
-        projected = attn.to_qkv_mlp_proj(hidden_states)
         query, key, value = fused_single_qkv_rmsnorm_rope_pack(
             projected,
             attn.norm_q.weight,
@@ -640,14 +734,51 @@ class KleinFusedSingleQKVPackingProcessor:
             int(attn.heads),
             float(attn.norm_q.eps),
         )
-        attention_output = _dispatch_attention(
-            query,
-            key,
-            value,
-            backend=self._attention_backend,
-            attention_mask=attention_mask,
-            parallel_config=self._parallel_config,
-        )
+        if kv_cache_mode == "extract" and kv_cache is not None and num_ref_tokens > 0:
+            ref_start = num_txt_tokens
+            ref_end = num_txt_tokens + num_ref_tokens
+            kv_cache.store(key[:, ref_start:ref_end].clone(), value[:, ref_start:ref_end].clone())
+            q_txt_img = torch.cat([query[:, :ref_start], query[:, ref_end:]], dim=1)
+            attn_txt_img = _dispatch_attention(
+                q_txt_img,
+                key,
+                value,
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            )
+            attn_ref = _dispatch_attention(
+                query[:, ref_start:ref_end],
+                key[:, ref_start:ref_end],
+                value[:, ref_start:ref_end],
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            )
+            attention_output = torch.cat(
+                [attn_txt_img[:, :ref_start], attn_ref, attn_txt_img[:, ref_start:]], dim=1
+            )
+        elif kv_cache_mode == "cached" and kv_cache is not None:
+            k_ref, v_ref = kv_cache.get()
+            k_all = torch.cat([key[:, :num_txt_tokens], k_ref, key[:, num_txt_tokens:]], dim=1)
+            v_all = torch.cat([value[:, :num_txt_tokens], v_ref, value[:, num_txt_tokens:]], dim=1)
+            attention_output = _dispatch_attention(
+                query,
+                k_all,
+                v_all,
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            )
+        else:
+            attention_output = _dispatch_attention(
+                query,
+                key,
+                value,
+                backend=self._attention_backend,
+                attention_mask=attention_mask,
+                parallel_config=self._parallel_config,
+            )
         attention_output = attention_output.to(query.dtype)
         to_out = attn.to_out
         if (
@@ -681,6 +812,41 @@ class KleinFusedSingleQKVPackingProcessor:
             int(attn.mlp_hidden_dim),
         )
         return to_out(packed)
+
+    def __call__(
+        self,
+        attn: Any,
+        hidden_states: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
+        image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+        kv_cache: Any = None,
+        kv_cache_mode: str | None = None,
+        num_ref_tokens: int = 0,
+        num_txt_tokens: int = 0,
+    ) -> torch.Tensor:
+        if image_rotary_emb is None:
+            return self.fallback(
+                attn,
+                hidden_states,
+                attention_mask,
+                image_rotary_emb,
+                kv_cache=kv_cache,
+                kv_cache_mode=kv_cache_mode,
+                num_ref_tokens=num_ref_tokens,
+                num_txt_tokens=num_txt_tokens,
+            )
+
+        projected = attn.to_qkv_mlp_proj(hidden_states)
+        return self.forward_from_projected(
+            attn,
+            projected,
+            attention_mask=attention_mask,
+            image_rotary_emb=image_rotary_emb,
+            kv_cache=kv_cache,
+            kv_cache_mode=kv_cache_mode,
+            num_ref_tokens=num_ref_tokens,
+            num_txt_tokens=num_txt_tokens,
+        )
 
 
 def _validate_fused_pack(module: Any) -> dict[str, float]:

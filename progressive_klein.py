@@ -493,6 +493,8 @@ def run_progressive_request(
     profile_annotations: bool = False,
     low_res_ref_image: torch.Tensor | None = None,
     max_sequence_length: int = 512,
+    use_kv_cache: bool = False,
+    stage_timings: dict[str, float] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Run one four-step progressive Klein request.
 
@@ -535,6 +537,15 @@ def run_progressive_request(
         )
 
     device = pipe._execution_device
+    _t_events: list[tuple[str, torch.cuda.Event]] = []
+
+    def _mark(label: str) -> None:
+        if stage_timings is not None:
+            ev = torch.cuda.Event(enable_timing=True)
+            ev.record()
+            _t_events.append((label, ev))
+
+    _mark("start")
     pipe._guidance_scale = guidance_scale
     pipe._attention_kwargs = None
     pipe._current_timestep = None
@@ -560,6 +571,7 @@ def run_progressive_request(
         )
 
     dtype = prompt_embeds.dtype
+    _mark("prepare_prompt_and_condition")
     num_channels_latents = pipe.transformer.config.in_channels // 4
     low_latents, low_latent_ids = pipe.prepare_latents(
         batch_size=1,
@@ -627,24 +639,69 @@ def run_progressive_request(
     timestep_scale = float(
         getattr(getattr(pipe.scheduler, "config", None), "num_train_timesteps", 1000)
     )
+    reuse_state = getattr(pipe.transformer, "_klein_reuse_state", None)
+    kv_cache_low = None
+    _mark("setup_before_loop")
     for step_index in range(transition_step):
         with _profile_scope(
             f"flux_clean.denoise_step_{step_index + 1}", profile_annotations
         ):
+            if reuse_state is not None:
+                if step_index == 0:
+                    pipe.transformer._klein_reuse_mode = "record"
+                elif step_index == 1 and reuse_state.get("s2_range") is not None:
+                    pipe.transformer._klein_reuse_mode = "reuse_s2"
+                elif step_index == 2 and reuse_state.get("s3_range") is not None:
+                    pipe.transformer._klein_reuse_mode = "reuse_s3"
+                else:
+                    pipe.transformer._klein_reuse_mode = "full"
             if step_index == transition_step - 1:
                 last_sample = low_latents.clone()
                 last_sigma = (timesteps[step_index] / timestep_scale).detach()
             pipe._current_timestep = timesteps[step_index]
-            noise_prediction, _ = _denoise_one(
-                pipe,
-                latents=low_latents,
-                latent_ids=low_latent_ids,
-                image_latents=step_low_cond_latents,
-                image_latent_ids=step_low_cond_ids,
-                prompt_embeds=prompt_embeds,
-                text_ids=text_ids,
-                timestep=timesteps[step_index],
-            )
+            if use_kv_cache:
+                t_scaled = (timesteps[step_index] / timestep_scale).expand(low_latents.shape[0]).to(low_latents.dtype)
+                if step_index == 0:
+                    num_ref_low = int(step_low_cond_latents.shape[1])
+                    kv_hidden = torch.cat([step_low_cond_latents, low_latents], dim=1)
+                    kv_ids = torch.cat([step_low_cond_ids, low_latent_ids], dim=1)
+                    noise_prediction, kv_cache_low = pipe.transformer(
+                        hidden_states=kv_hidden,
+                        timestep=t_scaled,
+                        guidance=None,
+                        encoder_hidden_states=prompt_embeds,
+                        txt_ids=text_ids,
+                        img_ids=kv_ids,
+                        joint_attention_kwargs=None,
+                        return_dict=False,
+                        kv_cache_mode="extract",
+                        num_ref_tokens=num_ref_low,
+                        ref_fixed_timestep=0.0,
+                    )
+                else:
+                    noise_prediction = pipe.transformer(
+                        hidden_states=low_latents,
+                        timestep=t_scaled,
+                        guidance=None,
+                        encoder_hidden_states=prompt_embeds,
+                        txt_ids=text_ids,
+                        img_ids=low_latent_ids,
+                        joint_attention_kwargs=None,
+                        return_dict=False,
+                        kv_cache=kv_cache_low,
+                        kv_cache_mode="cached",
+                    )[0]
+            else:
+                noise_prediction, _ = _denoise_one(
+                    pipe,
+                    latents=low_latents,
+                    latent_ids=low_latent_ids,
+                    image_latents=step_low_cond_latents,
+                    image_latent_ids=step_low_cond_ids,
+                    prompt_embeds=prompt_embeds,
+                    text_ids=text_ids,
+                    timestep=timesteps[step_index],
+                )
             if step_index == transition_step - 1:
                 last_noise_prediction = noise_prediction
             low_latents = pipe.scheduler.step(
@@ -653,6 +710,7 @@ def run_progressive_request(
                 low_latents,
                 return_dict=False,
             )[0]
+            _mark(f"denoise_step_{step_index + 1}")
 
     transition_sigma = pipe.scheduler.sigmas[transition_step]
     transition_stats: dict[str, Any] = {
@@ -732,6 +790,9 @@ def run_progressive_request(
     pipe._denoiser_static_suffix_key = None
     pipe._denoiser_static_ids_key = None
     pipe._current_timestep = transition_timestep
+    _mark("transition_selflift")
+    if reuse_state is not None:
+        pipe.transformer._klein_reuse_mode = "full"
     try:
         with _profile_scope(
             f"flux_clean.denoise_step_{transition_step + 1}", profile_annotations
@@ -755,6 +816,7 @@ def run_progressive_request(
     finally:
         _restore_scheduler_state(pipe.scheduler, scheduler_state_before)
         pipe._current_timestep = None
+    _mark("denoise_step_4")
 
     final_vae_latents = _to_vae_latents(
         pipe,
@@ -779,6 +841,12 @@ def run_progressive_request(
             .numpy()
         )
     image = Image.fromarray(image_u8)
+    _mark("final_decode_and_postprocess")
+    if stage_timings is not None and len(_t_events) >= 2:
+        torch.cuda.synchronize()
+        for (l0, e0), (l1, e1) in zip(_t_events[:-1], _t_events[1:]):
+            stage_timings[l1] = round(float(e0.elapsed_time(e1)), 3)
+        stage_timings["total"] = round(float(_t_events[0][1].elapsed_time(_t_events[-1][1])), 3)
     for key, value in list(transition_stats.items()):
         if isinstance(value, torch.Tensor):
             transition_stats[key] = float(value.item())
