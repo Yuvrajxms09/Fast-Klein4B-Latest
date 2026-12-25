@@ -169,6 +169,31 @@ Tested 3 parallel darkening fixes on Modal `RTX-PRO-6000` (`darkening_fixes_grid
   - **Step 4:** Must stay 100% full (high-frequency sharpening of logos, eyes, hair, edges).
 - Pushing further to **40–50 ms** on 1 GPU while preserving ~90–95% quality requires lightweight LoRA adaptation: **Causal Ref KV-Cache LoRA (~47 ms)** and/or **2-step DMD2 distillation LoRA (~43 ms, or ~36 ms combined)**.
 
+---
+
+## 11. Wave 8 — 6-Config Logical Multi-Step Pareto Frontier (`ap-mKEFCjKeqxRWSSh3PS3fzm`, 60.9 ms → 47.0 ms)
+
+Tested 6 principled configs in parallel across 6 `RTX-PRO-6000` GPUs (`sweep_6configs_step_skip.py`), all keeping **Step 1 100% full**, **all 5 double blocks on Steps 2 & 4 100% full**, **Step 3 reused at `1.35 ms`**, and `fused_double_block_adaln={"patched_blocks": 5}` (`1.15×` CUTLASS pin verified on 6/6 containers):
+
+| Config | Step 2 Single Skip | Step 4 Single Skip | New-Prompt Eager (mean / min) | Avg PSNR vs `baseline_s256` | Visual Quality Verdict |
+| :--- | :---: | :---: | ---: | ---: | :--- |
+| **`c1_s2_6_s4_0`** | 30% (6/20) | **0% (Full)** | **60.94 / 60.66 ms** | **26.83 dB** | **~97% quality — spotless** (Step 4 untouched) |
+| **`c2_s2_8_s4_2`** (**Best `<60 ms`**) | **40% (8/20)** | **10% (2/20)** | **57.65 / 57.02 ms** | **25.61 dB** | **~95% quality — best sub-60 ms sweet spot** (`29.7 dB` bald, `27.2 dB` Deadpool blue, `27.0 dB` pink bird) |
+| **`c3_s2_4_s4_6`** *(A/B vs c2)* | 20% (4/20) | 30% (6/20) | 58.85 / 58.10 ms | 23.80 dB | **Strictly worse & slower than `c2`** (`-1.81 dB` lower PSNR, softer portrait & bird) |
+| **`c4_s2_10_s4_4`** (**55 ms edge**) | 50% (10/20) | 20% (4/20) | **55.70 / 55.32 ms** | **23.63 dB** | **~90% quality — absolute usable edge** (mild softening on car wall & Deadpool suit) |
+| **`c5_s2_12_s4_8`** *(cliff)* | 60% (12/20) | 40% (8/20) | 50.96 / 50.64 ms | 22.33 dB | **Rejected (~75% quality):** washed-out haze on car, smeared Deadpool suit, ghostly portrait eyes/teeth |
+| **`c6_s2_14_s4_12`** *(broken)* | 70% (14/20) | 60% (12/20) | 46.99 / 46.45 ms | 20.74 dB | **Rejected (~60% quality):** heavy ghosting & face/object smearing |
+
+### Key Conclusions
+1. **Verified Sub-60 ms & 55 ms Pareto Tiers (Real Full-Res `576×384`, 4-Step Eager, `seq=256`, 0s Compile, NO SelfLift):**
+   - **Highest quality (`~64.7 ms`):** `reuse_step_target=3` (`Step 1/2/4` 100% full, `Step 3` reused `1.35 ms`).
+   - **Spotless `~61 ms` (`60.94 ms`):** `c1_s2_6_s4_0` (`30%` Step 2 single skip, `0%` Step 4 skip, `26.83 dB`).
+   - **Best `<60 ms` sweet spot (`57.65 ms`):** `c2_s2_8_s4_2` (`40%` Step 2 single skip, `10%` Step 4 skip, `25.61 dB`, ~95% visual quality).
+   - **55 ms usable edge (`55.70 ms`):** `c4_s2_10_s4_4` (`50%` Step 2 single skip, `20%` Step 4 skip, `23.63 dB`, ~90% visual quality).
+2. **Hard Step-4 Quality Cliff:** Never skip more than **20% (`4/20`) of Step 4** — at 40% (`c5`, `50.96 ms`), final high-frequency sharpening collapses into visible haze and ghosting.
+3. **Asymmetry Rule Confirmed:** Always spend skip budget on **Step 2** before **Step 4** (`c2` at `57.65 ms` beat `c3` at `58.85 ms` by **+1.81 dB**), because Step 4 has no subsequent cleanup step.
+
+
 
 
 

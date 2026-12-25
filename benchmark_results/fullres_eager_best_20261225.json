@@ -51,5 +51,14 @@
     "compiled_full4step_ms": 99.648,
     "eager_cudagraph_full4step_ms": 82.254,
     "summary": "Manual torch.cuda.CUDAGraph + hand-fused Blackwell kernels beat torch.compile(max-autotune) by 17.4ms (0s compile vs 134s) due to 27 Dynamo graph breaks on Qwen3 _QwenFusedQKVSlice and ~95% of transformer runtime already inside opaque custom CUDA/CUTLASS/Triton/Sage2 kernels."
+  },
+  "pareto_frontier_wave8_sweep6": {
+    "modal_app_id": "ap-mKEFCjKeqxRWSSh3PS3fzm",
+    "c1_s2_6_s4_0": { "mean_ms": 60.94, "avg_psnr_db": 26.83, "verdict": "~97% quality, Step 4 untouched" },
+    "c2_s2_8_s4_2": { "mean_ms": 57.65, "avg_psnr_db": 25.61, "verdict": "BEST <60ms sweet spot (~95% quality)" },
+    "c3_s2_4_s4_6": { "mean_ms": 58.85, "avg_psnr_db": 23.80, "verdict": "Worse & slower than c2 (-1.81 dB)" },
+    "c4_s2_10_s4_4": { "mean_ms": 55.70, "avg_psnr_db": 23.63, "verdict": "55ms usable edge (~90% quality)" },
+    "c5_s2_12_s4_8": { "mean_ms": 50.96, "avg_psnr_db": 22.33, "verdict": "REJECTED (quality cliff: haze/ghosting)" },
+    "c6_s2_14_s4_12": { "mean_ms": 46.99, "avg_psnr_db": 20.74, "verdict": "REJECTED (heavy smearing)" }
   }
 }
