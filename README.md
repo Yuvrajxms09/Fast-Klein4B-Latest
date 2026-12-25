@@ -66,7 +66,7 @@ The script prints the uncached end-to-end latency (`V3_65ms done in ... ms -> v3
 ```python
 from PIL import Image
 from comfy_image_preprocess import prepare_pil_for_klein
-from sweep_6configs_step_skip import _run_4step_multistep
+from klein_step_helpers import _run_4step_multistep
 from v3_65ms_pipeline import load_v3_65ms_pipeline
 
 pipe = load_v3_65ms_pipeline(
@@ -149,7 +149,8 @@ Verified across **83 prompts** on Modal `RTX-PRO-6000` (`576×384`, `max_sequenc
 ├── eval_4presets_runner.py     # Modal entrypoint (defaults to V3_65ms)
 ├── modal_runtime.py            # Modal image, volume, SM120 extension builder, model loaders
 ├── fullres_eager_benchmark.py  # Full-res 4-step eager request runner & default EVAL_SUITE
-├── sweep_6configs_step_skip.py # Step-3 residual reuse (_install_multistep_reuse, _run_4step_multistep)
+├── sweep_6configs_step_skip.py # Step-3 residual reuse Modal sweep wrapper
+├── klein_step_helpers.py       # Modal-free model loaders, denoiser helpers & Step-3 reuse
 ├── cache_dit_klein.py          # CUTLASS SM120 dispatch, fused kernel hooks, CUDAGraph wrappers
 ├── klein_pipeline.py           # Optimized Flux2KleinPipeline
 ├── taef2_vae.py                # TAEF2 VAE wrapper

@@ -130,8 +130,12 @@ def load_v3_65ms_pipeline(
     )
     from cuda_kernels.triton_qkv import SAGE_ATTENTION_BACKEND
     from klein_pipeline import Flux2KleinPipeline
-    from modal_runtime import _load_prequantized_components, _load_runtime_quantized_transformer
-    from sweep_6configs_step_skip import _install_multistep_reuse, _run_4step_multistep
+    from klein_step_helpers import (
+        _install_multistep_reuse,
+        _load_prequantized_components,
+        _load_runtime_quantized_transformer,
+        _run_4step_multistep,
+    )
     from taef2_vae import replace_pipeline_vae_with_taef2
 
     torch.set_grad_enabled(False)
@@ -248,7 +252,7 @@ def main() -> None:
     import torch
     from PIL import Image
     from comfy_image_preprocess import prepare_pil_for_klein
-    from sweep_6configs_step_skip import _run_4step_multistep
+    from klein_step_helpers import _run_4step_multistep
 
     pipe = load_v3_65ms_pipeline(model_dir=args.model_dir, cutlass_dir=args.cutlass_dir)
     raw_pil = Image.open(args.image).convert("RGB")

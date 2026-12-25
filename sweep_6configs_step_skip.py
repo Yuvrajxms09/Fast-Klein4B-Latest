@@ -201,7 +201,7 @@ def _install_multistep_reuse(transformer: Any, *, s2_skip: int, s4_skip: int) ->
 def _run_4step_multistep(pipe: Any, *, prompt: str, full_image: Any, stage_timings: dict | None = None):
     import torch
     from PIL import Image
-    from progressive_klein import _decode, _denoise_one, _prepare_prompt_and_condition, _to_vae_latents
+    from klein_step_helpers import _decode, _denoise_one, _prepare_prompt_and_condition, _to_vae_latents
 
     height, width = 384, 576
     device = pipe._execution_device

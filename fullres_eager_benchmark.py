@@ -143,7 +143,7 @@ def _run_fullres_4step_request(
 ) -> tuple[Any, dict[str, Any]]:
     import torch
     from PIL import Image
-    from progressive_klein import _decode, _denoise_one, _prepare_prompt_and_condition, _to_vae_latents
+    from klein_step_helpers import _decode, _denoise_one, _prepare_prompt_and_condition, _to_vae_latents
 
     if num_inference_steps != 4:
         raise ValueError("full-resolution benchmark requires exactly 4 denoising steps")
