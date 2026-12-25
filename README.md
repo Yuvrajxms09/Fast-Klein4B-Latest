@@ -109,7 +109,18 @@ image_out.save("out.png")
 
 ---
 
-## 2. Verified `V3_65ms` Latency
+## 2. Update 12/25: ~65 ms Summary
+
+- **Model and precision:** FLUX.2 Klein 4B — Qwen3 text encoder (27 layers, pre-quantized W4A4 NVFP4 via `Yuvrajxms09/klein-torchao-artifacts`) + FLUX.2 transformer (89 active W4A4 NVFP4 linear layers via CUTLASS SM120 with BF16 activations/residuals) + TAEF2 VAE.
+- **GPU:** 1× NVIDIA RTX PRO 6000 Blackwell (`SM120`, Modal `RTX-PRO-6000`).
+- **Resolution and steps:** `576×384` (width × height), 4 denoising steps (`guidance_scale=1.0`, `seed=0`, `max_sequence_length=256`, `compile_graphs=False` pure eager + `CUDAGraph` replay; Steps 1, 2, and 4 full, Step 3 delta reuse).
+- **What 65 ms covers (model only, or full request):** Full inference request inside the warm GPU worker — prompt encoding, reference image encoding, all 4 denoising/scheduler steps, VAE decoding, and PIL image output. Excludes one-time cold startup, model loading, warmup, and client network transfer.
+- **End-to-end time per edit:** **~65 ms** per uncached new-prompt edit (`64.92 ms` mean / `64.99 ms` median on the 8-prompt suite; `65.66 ms` mean / `65.56 ms` median on the 6-prompt deployed warm run; `64.76 ms` mean on the 30-prompt suite).
+- **Sample inputs and outputs:** Sample input images are in [`inputs/`](inputs/) (`blue_car_resize.jpeg`, `bird_reference.jpg`, `deadpool_reference.jpg`, `portrait_reference.jpg`). Output PNGs and `benchmark.json` are saved on the Modal volume under `/mnt/flux2-klein-4b-assets/bench_outputs_4presets/<run-tag>/V3_65ms/` and downloaded with `modal volume get flux2-klein-4b-diffusers-assets bench_outputs_4presets/<run-tag> ./outputs/`.
+
+---
+
+## 3. Verified `V3_65ms` Latency
 
 Verified across **83 prompts** on Modal `RTX-PRO-6000` (`576×384`, `max_sequence_length=256`, `compile_graphs=False`):
 
@@ -121,7 +132,7 @@ Verified across **83 prompts** on Modal `RTX-PRO-6000` (`576×384`, `max_sequenc
 
 ---
 
-## 3. How `V3_65ms` Works (Optimizations & File Mapping)
+## 4. How `V3_65ms` Works (Optimizations & File Mapping)
 
 ### 1. CUTLASS SM120 NVFP4 Dispatch & Calibration
 - **Files:** `cuda_kernels/sm120_nvfp4.cu`, `cuda_kernels/sm120_nvfp4.cpp`, `cuda_kernels/sm120_nvfp4.py`, `cache_dit_klein.py`, `modal_runtime.py`
@@ -159,7 +170,7 @@ Verified across **83 prompts** on Modal `RTX-PRO-6000` (`576×384`, `max_sequenc
 
 ---
 
-## 4. Files to Use
+## 5. Files to Use
 
 ```text
 .
