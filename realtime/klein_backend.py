@@ -55,7 +55,7 @@ class KleinBackend:
                 self.pipe._prompt_cache.clear()
                 _run_4step_multistep(
                     self.pipe,
-                    prompt=f"realtime warmup prompt {index}",
+                    prompt=f"warmup prompt {index}",
                     full_image=warm_source,
                 )
 
