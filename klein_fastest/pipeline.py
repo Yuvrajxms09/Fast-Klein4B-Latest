@@ -18,6 +18,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -114,8 +115,15 @@ def load_klein_fastest_pipeline(
     cutlass_dir: str = "/root/cutlass",
     taef2_cache_dir: str | None = None,
     hf_token: str | None = None,
+    calibration_images: Sequence[str | Path | object] | None = None,
 ):
-    """Load and initialize the finalized Klein Fastest (~65 ms) pipeline."""
+    """Load and initialize the finalized Klein Fastest (~65 ms) pipeline.
+
+    ``calibration_images`` is an opt-in service hook.  The standalone CLI keeps
+    its historical zero-filled calibration when the argument is omitted; the
+    realtime service passes the first two prepared benchmark fixtures so its
+    calibration matches ``benchmarks/modal_app.py``.
+    """
     import torch
     from klein_fastest.optimizations import (
         calibrate_torchao_nvfp4_activation_scales,
@@ -178,12 +186,44 @@ def load_klein_fastest_pipeline(
     fuse_qwen3_qkv_and_gate_up(pipe.text_encoder.model)
     build_sm120_extensions(cutlass_dir=Path(cutlass_dir))
 
-    # Calibrate static activation scales (1.05x transformer, 1.10x Qwen3)
-    cal_tensor = torch.zeros((1, 3, 384, 576), dtype=dtype).pin_memory()
+    # Calibrate static activation scales (1.05x transformer, 1.10x Qwen3).
+    if calibration_images is None:
+        cal_inputs = [torch.zeros((1, 3, 384, 576), dtype=dtype).pin_memory()]
+        calibration_mode = "zero_tensor"
+    else:
+        from PIL import Image
+        from klein_fastest.preprocess import prepare_pil_for_klein
+
+        cal_inputs = []
+        for source in calibration_images[:2]:
+            raw = Image.open(source).convert("RGB") if isinstance(source, (str, Path)) else source
+            pil_img = prepare_pil_for_klein(
+                raw,
+                width=576,
+                height=384,
+                mode="center_crop",
+                upscale_method="lanczos",
+            )
+            prepared = pipe.image_processor.preprocess(
+                pil_img, height=384, width=576, resize_mode="crop"
+            )
+            if prepared.device.type == "cpu" and not prepared.is_pinned():
+                prepared = prepared.pin_memory()
+            cal_inputs.append(prepared)
+        if len(cal_inputs) != 2:
+            raise ValueError("realtime calibration requires two distinct prepared reference images")
+        calibration_mode = "real_fixtures"
+    pipe._klein_calibration_mode = calibration_mode
 
     def _cal_tf():
         pipe._prompt_cache.clear()
-        _run_4step_multistep(pipe, prompt="make the subject dark at night", full_image=cal_tensor)
+        for cal_input in cal_inputs:
+            pipe._prompt_cache.clear()
+            _run_4step_multistep(
+                pipe,
+                prompt="make the subject dark at night",
+                full_image=cal_input,
+            )
 
     raw_tf, _ = calibrate_torchao_nvfp4_activation_scales(pipe.transformer, _cal_tf)
     static_scales = {k: v * 1.05 for k, v in raw_tf.items()}

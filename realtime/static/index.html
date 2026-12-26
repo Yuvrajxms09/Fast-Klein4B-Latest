@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Klein Realtime Editor</title>
+    <link rel="stylesheet" href="/static/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">FLUX.2 KLEIN 4B</p>
+          <h1>Realtime image editor</h1>
+        </div>
+        <span id="connection-state" class="status">Connecting</span>
+      </header>
+
+      <section class="workspace">
+        <div id="drop-zone" class="viewport-card">
+          <canvas id="image-canvas" width="576" height="384" aria-label="Image preview"></canvas>
+          <div id="empty-state" class="empty-state">
+            <strong>Drop an image to begin</strong>
+            <span>576 × 384 output · center crop · RGB</span>
+            <label class="upload-button" for="file-input">Choose image</label>
+          </div>
+          <span id="pending-indicator" class="pending-indicator" hidden>Draft not reflected yet</span>
+        </div>
+
+        <div class="controls">
+          <input id="file-input" type="file" accept="image/*" hidden>
+          <label class="prompt-label" for="prompt-input">Describe an edit</label>
+          <input id="prompt-input" type="text" maxlength="512" autocomplete="off"
+                 placeholder="Make the car metallic red at night" disabled>
+          <div class="button-row">
+            <button id="undo-button" type="button" disabled>Undo</button>
+            <button id="download-button" type="button" disabled>Download PNG</button>
+            <button id="metrics-button" type="button">Download metrics</button>
+          </div>
+          <p id="status-line" class="status-line">Upload one image. Edit previews update as you type.</p>
+        </div>
+      </section>
+      <section class="history-section" aria-label="Committed image history">
+        <div class="history-heading"><span>Committed history</span><span id="history-count">0 images</span></div>
+        <div id="history-strip" class="history-strip"></div>
+      </section>
+
+      <details class="diagnostics">
+        <summary>Performance diagnostics</summary>
+        <div class="diagnostics-grid">
+          <span>Mode</span><strong id="diagnostic-mode">—</strong>
+          <span>Output</span><strong id="diagnostic-size">576 × 384</strong>
+          <span>Frames presented</span><strong id="diagnostic-frames">0</strong>
+          <span>Last E2E</span><strong id="diagnostic-e2e">—</strong>
+          <span>Inference</span><strong id="diagnostic-inference">—</strong>
+          <span>Preview quality</span><strong>JPEG 85</strong>
+        </div>
+      </details>
+    </main>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

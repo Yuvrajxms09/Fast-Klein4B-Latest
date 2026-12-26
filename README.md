@@ -152,3 +152,12 @@ image_out.save("out.png")
 ├── vendor/                     # Pinned diffusers, torchao, and Model-Optimizer snapshots
 └── archive/                    # Historical experiments (not used by klein_fastest)
 ```
+
+## 5. Prompt-only realtime editor
+
+The independent realtime service is under [`realtime/`](realtime/) and keeps
+the V3 runner unchanged. It provides upload-once editing, latest-wins previews,
+Enter commit, Escape discard, bounded undo history, lossless PNG download and
+browser-side latency records. See [`docs/REALTIME_RUNBOOK.md`](docs/REALTIME_RUNBOOK.md)
+for local simulation, browser benchmarking, CUDA-host setup and the isolated
+`klein-test-realtime` Modal adapter.
