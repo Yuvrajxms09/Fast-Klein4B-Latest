@@ -1,6 +1,6 @@
-# FLUX.2 Klein 4B — Klein Fastest (~65 ms Full-Resolution 4-Step Eager Inference)
+# Fast-Klein4B-Latest (FLUX.2 Klein 4B — 4-Step Eager Blackwell Inference)
 
-Full-resolution **4-step eager** inference package for FLUX.2 Klein 4B image editing on NVIDIA **RTX PRO 6000 Blackwell (`SM120`)**, achieving **~64–65 ms** uncached new-prompt end-to-end inference latency with **`compile_graphs=False`** (0 s compilation overhead) and **decoupled multi-aspect resolution bucketing** across 9 popular aspect ratios.
+Full-resolution **4-step eager** inference package for FLUX.2 Klein 4B image editing on NVIDIA **RTX PRO 6000 Blackwell (`SM120`)** with **`compile_graphs=False`** (0 s compilation overhead), **decoupled multi-aspect & multi-tier bucketing** (`ref_tier="384p"` by default), and verified latencies across **`384p` (`~64–65 ms`)**, **`480p` (`~77–80 ms`)**, and **`720p` (`~135–136 ms` w/ `384p` ref, `~151 ms` w/ `480p` ref)**.
 
 ---
 
@@ -25,16 +25,27 @@ result = fn.remote(run_tag="team_verify", spec_items=spec)
 print(f"Inference time: {result['inference_summary_ms']['mean']:.2f} ms")
 ```
 
-#### Run from the Repository (Modal CLI)
+#### Benchmarking Across `384p`, `480p`, and `720p` (Modal CLI)
+`ref_tier="384p"` is wired in as the default everywhere, so benchmarking higher output resolutions automatically applies the decoupled `384p` reference optimization:
+
 ```bash
-# Run on the 9-case multi-aspect + decoupled cross-aspect verification suite
+# 1. Default 384p benchmark (~64-65 ms, 576x384 output, ref_tier="384p")
+modal run --detach benchmarks/modal_app.py --run-tag bench_384p
+
+# 2. Fast 480p benchmark (~77-80 ms, 1.20x vs 92-96 ms matched; uses default ref_tier="384p")
+modal run --detach benchmarks/modal_app.py --output-tier 480p --output-spec match_input --run-tag bench_480p
+
+# 3. Fast 720p benchmark (~135-136 ms, 1.62x vs 219 ms matched; uses default ref_tier="384p")
+modal run --detach benchmarks/modal_app.py --output-tier 720p --output-spec match_input --run-tag bench_720p_ref384
+
+# 4. Balanced 720p benchmark (~151 ms, 1.45x vs 219 ms matched; explicit ref_tier="480p")
+modal run --detach benchmarks/modal_app.py --ref-tier 480p --output-tier 720p --output-spec match_input --run-tag bench_720p_ref480
+
+# 5. 9-case multi-aspect + cross-aspect verification suite (384p)
 modal run --detach benchmarks/modal_app.py --decoupled-verify --run-tag decoupled_verify
 
-# Run on the default 4-image x 2-prompt suite (inputs/)
-modal run --detach benchmarks/modal_app.py --run-tag klein_fastest_verify
-
 # Download output PNGs and benchmark.json
-modal volume get flux2-klein-4b-diffusers-assets bench_outputs_klein_fastest/decoupled_verify ./outputs/
+modal volume get flux2-klein-4b-diffusers-assets bench_outputs_klein_fastest/bench_720p_ref384 ./outputs/
 ```
 
 #### Fresh Modal Setup (Separate Workspace)
@@ -58,16 +69,36 @@ The core **`klein_fastest`** package has zero Modal dependency and runs on any L
 - **Python / PyTorch:** Python `3.11`, `torch==2.11.0+cu130`
 - **Dependencies:** `transformers@63f32a8782cb70da3365acab16f2b67947737985`, `mslk-cuda==1.1.0`, `kernels==0.16.0`, `cache-dit`, `accelerate`, `safetensors`, `huggingface_hub`, `einops`, `pillow`, `ninja`, `SageAttention 2.2.0` (`TORCH_CUDA_ARCH_LIST=12.0`), `CUTLASS v4.5.2` headers, plus `vendor/diffusers` and `vendor/ao`.
 
-#### CLI Usage
+#### CLI Usage (`384p`, `480p`, `720p` — `ref_tier="384p"` by Default)
 ```bash
 export HF_TOKEN=hf_...
+
+# Default 384p (~64-65 ms, 576x384 output)
 python3 -m klein_fastest.pipeline \
   --model-dir /path/to/flux2-klein-4b \
   --cutlass-dir /path/to/cutlass-v4.5.2 \
   --image inputs/deadpool_reference.jpg \
   --output-size 576x384 \
   --prompt "change the red suit to blue" \
-  --output klein_fastest_output.png
+  --output out_384p.png
+
+# Fast 480p (~77-80 ms, uses default --ref-tier 384p)
+python3 -m klein_fastest.pipeline \
+  --model-dir /path/to/flux2-klein-4b \
+  --cutlass-dir /path/to/cutlass-v4.5.2 \
+  --image inputs/deadpool_reference.jpg \
+  --output-tier 480p --output-size match_input \
+  --prompt "change the red suit to blue" \
+  --output out_480p.png
+
+# Fast 720p (~135 ms w/ default --ref-tier 384p; add --ref-tier 480p for ~151 ms balanced 720p)
+python3 -m klein_fastest.pipeline \
+  --model-dir /path/to/flux2-klein-4b \
+  --cutlass-dir /path/to/cutlass-v4.5.2 \
+  --image inputs/deadpool_reference.jpg \
+  --output-tier 720p --output-size match_input \
+  --prompt "change the red suit to blue" \
+  --output out_720p.png
 ```
 
 #### Python API Integration (Decoupled Aspect-Ratio Bucketing)
