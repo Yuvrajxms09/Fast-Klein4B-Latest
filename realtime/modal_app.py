@@ -7,8 +7,13 @@ overwrite the deployed ``klein-fastest-65ms`` app.
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 
 import modal
+
+if Path("/root/klein4B").is_dir() and "/root/klein4B" not in sys.path:
+    sys.path.insert(0, "/root/klein4B")
 
 from benchmarks.modal_runtime import (
     HF_SECRET,
