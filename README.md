@@ -212,14 +212,40 @@ warmup_bucket_pairs(pipe, pairs=[((672, 288), (672, 288)), ((672, 288), (576, 38
 # 3. Run inference — CUDA graphs capture automatically if not pre-warmed; no NVFP4 re-calibration needed
 plan = prepare_decoupled_for_klein("input.jpg", output_spec="21:9", registry=registry)
 ```
-Full details (CUDA graph sharing vs first-call capture, `max_rows=4096` limit, and RoPE invariants) are in [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md).
+Full details (CUDA graph sharing vs first-call capture, `max_rows=8192` limit, and RoPE invariants) are in [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md).
 
 ---
 
-## 5. Guide for Agents & Contributors
+## 5. High-Resolution Benchmarks, Decoupled Reference Speedups & Trade-Offs
+
+Because FLUX.2 Klein concatenates output tokens (`plane t=0`) and reference image tokens (`plane t=10`) along the sequence dimension, encoding the reference image at a lower tier (`ref_tier="384p"` or `"480p"`) while generating a higher-resolution output (`480p` or `720p`) cuts `18–36%` of total tokens across every GEMM and attention layer — **training-free**.
+
+### Live RTX-PRO-6000 High-Resolution Results (`SageAttention 2.2.0`, `max_rows=8192`)
+
+| Tier & Config | Reference → Output (`W×H`) | Total Image Tokens | Mean Latency | Speedup vs Matched | Visual & Facial Verification |
+|---|---|---:|---:|---:|---|
+| **`384p` default** | `576×384 → 576×384` | `1,728` | **`64.64 ms`** | baseline | Crisp real-time default |
+| **`480p` matched** | `720×480 → 720×480` | `2,700` | `92.25–95.82 ms` | `1.00×` | Full `480p` baseline |
+| **`480p` + `ref_tier="384p"`** | `576×384 → 720×480` | `2,214` | **`77.36–80.08 ms`** | **`1.20×`** (`-15 ms`) | Visually identical to matched `480p` across 6 faces |
+| **`720p` matched** | `1088×720 → 1088×720` | `6,120` | `218.96–221.61 ms` | `1.00×` | Full `720p` baseline |
+| **`720p` + `ref_tier="480p"`** | `720×480 → 1088×720` | `4,410` | **`150.90–152.70 ms`** | **`1.45×`** (`-68 ms`) | Visually identical to matched `720p` across 6 faces |
+| **`720p` + `ref_tier="384p"`** | `576×384 → 1088×720` | `3,924` | **`135.07–136.05 ms`** | **`1.62×`** (`-85 ms`) | Sharp `720p` output; fastest training-free `720p` |
+
+### Key Verified Architecture Decisions (Full Tables in [`docs/HIGHRES_BENCHMARKS.md`](docs/HIGHRES_BENCHMARKS.md))
+- **Keep `SageAttention 2.2.0` (`NHD`, `cos=0.9992`):** Benchmarked against `SageAttention 3` Blackwell FP4 (`cos=0.9813`) up to `S=6,376` (`720p_matched`); `Sage2` beats `Sage3` on every `384p`, `480p`, and `720p` shape (`219.0 ms` vs `236.7 ms` at `720p_matched`).
+- **Keep Calibrated Static NVFP4 Scales (`1.15×` headroom):** Benchmarked across 26 facial & pitch-dark night prompts vs runtime dynamic per-tensor scaling (`64.71 ms` vs `75.36 ms`, **`+10.64 ms` faster** with visually tied output, up to `33.76 dB` PSNR on dark scenes).
+
+### Honest Engineering Trade-Offs (Decoupled Lower-Res Reference)
+1. **Tiny preserved text & small logos on 2-tier jumps (`384p ref → 720p out`):** Newly generated/edited details are rendered at full `720p` sharpness, but tiny *preserved* details from the original upload (fine print, small product labels, distant logos) are only observed at `384p` and can soften slightly. **Mitigation:** pass `ref_tier="480p"` (`~151 ms`) for balanced `720p`, or `ref_tier="720p"` (`~219 ms`) when pixel-exact tiny text preservation is critical.
+2. **Few-pixel framing shift vs pixel-locked matched runs:** When `ref_tier != output_tier`, slight integer latent-grid ratio differences (`36×24` vs `68×45`) can shift the subject by a few pixels relative to the source image — unnoticeable standalone, only relevant for pixel-exact alpha compositing/masking overlays.
+3. **One-time CUDA graph capture & VRAM per tier:** Each unseen `(ref_tier, output_tier)` total token count incurs a one-time `~200–300 ms` capture and uses `~150–300 MB` VRAM. Call `warmup_bucket_pairs(pipe, pairs)` at server startup to eliminate first-request capture latency.
+
+---
+
+## 6. Guide for Agents & Contributors
 
 If you are an agent or new engineer extending this repository:
-1. Read [`AGENTS.md`](AGENTS.md) and [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) before editing core files.
+1. Read [`AGENTS.md`](AGENTS.md), [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md), and [`docs/HIGHRES_BENCHMARKS.md`](docs/HIGHRES_BENCHMARKS.md) before editing core files.
 2. Keep `klein_fastest/` Modal-free and keep `klein_fastest/buckets.py` pure stdlib at import time.
 3. Put active production documentation in `docs/` and historical experiment notes in `archive/docs/`.
 4. Verify every change with `python3 -m unittest discover -s tests -v` and (for runtime changes) `modal run --detach benchmarks/modal_app.py --decoupled-verify --run-tag <tag>`, then re-deploy with `modal deploy benchmarks/modal_app.py` if `klein-fastest-65ms` changed.
