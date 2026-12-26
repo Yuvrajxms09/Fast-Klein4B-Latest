@@ -69,13 +69,16 @@ class KleinBackend:
             raise RuntimeError("Klein backend is not initialized")
         from klein_fastest.preprocess import prepare_pil_for_klein
 
-        pil_image = prepare_pil_for_klein(
-            image,
-            width=576,
-            height=384,
-            mode="center_crop",
-            upscale_method="lanczos",
-        )
+        if getattr(image, "_realtime_prepared", False):
+            pil_image = image
+        else:
+            pil_image = prepare_pil_for_klein(
+                image,
+                width=576,
+                height=384,
+                mode="center_crop",
+                upscale_method="lanczos",
+            )
         prepared = self.pipe.image_processor.preprocess(
             pil_image, height=384, width=576, resize_mode="crop"
         )

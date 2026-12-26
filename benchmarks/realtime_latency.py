@@ -159,6 +159,9 @@ async def run_browser(args: argparse.Namespace) -> dict[str, Any]:
         browser = await playwright.chromium.launch(headless=not args.headed)
         page = await browser.new_page(viewport={"width": 1280, "height": 900})
         await page.goto(args.url, wait_until="networkidle")
+        await page.wait_for_function(
+            "document.querySelector('#connection-state').textContent.includes('Connected')"
+        )
         await page.set_input_files("#file-input", str(Path(args.image).resolve()))
         await page.wait_for_function(
             "document.querySelector('#status-line').textContent.includes('Ready')"
@@ -169,7 +172,7 @@ async def run_browser(args: argparse.Namespace) -> dict[str, Any]:
             await page.fill("#prompt-input", prompt)
             await page.keyboard.press("Enter")
             await page.wait_for_function(
-                "(count) => window.__realtimeMetrics.length > count", before
+                "(count) => window.__realtimeMetrics.length > count", arg=before
             )
             metrics = await page.evaluate(
                 "(start) => window.__realtimeMetrics.slice(start)", before
@@ -188,7 +191,7 @@ async def run_browser(args: argparse.Namespace) -> dict[str, Any]:
                 await page.fill("#prompt-input", prompt[:offset])
             await page.keyboard.press("Enter")
             await page.wait_for_function(
-                "(count) => window.__realtimeMetrics.length > count", before
+                "(count) => window.__realtimeMetrics.length > count", arg=before
             )
             metrics = await page.evaluate(
                 "(start) => window.__realtimeMetrics.slice(start)", before

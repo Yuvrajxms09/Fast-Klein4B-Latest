@@ -395,13 +395,15 @@ def _normalize_upload(data: bytes, config: RealtimeConfig) -> Any:
 
     from klein_fastest.preprocess import prepare_pil_for_klein
 
-    return prepare_pil_for_klein(
+    image = prepare_pil_for_klein(
         image,
         width=config.width,
         height=config.height,
         mode="center_crop",
         upscale_method="lanczos",
     )
+    image._realtime_prepared = True
+    return image
 
 
 def create_app(

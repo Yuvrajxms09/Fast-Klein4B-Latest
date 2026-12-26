@@ -34,7 +34,12 @@ class _HistoryEntry:
 
 
 def _copy_image(image: Any) -> Any:
-    return image.copy() if hasattr(image, "copy") else image
+    if not hasattr(image, "copy"):
+        return image
+    copied = image.copy()
+    if getattr(image, "_realtime_prepared", False):
+        copied._realtime_prepared = True
+    return copied
 
 
 class EditingSession:
