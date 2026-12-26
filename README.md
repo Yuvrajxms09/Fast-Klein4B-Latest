@@ -153,8 +153,35 @@ See [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) for the full 9-
 
 ---
 
-## 4. Running Unit Tests
+## 4. Running Unit Tests & Adding New Resolution Buckets
 
 ```bash
+# Fast CPU unit tests (zero GPU / PyTorch required)
 python3 -m unittest discover -s tests -v
 ```
+
+### Adding a New Bucket (Zero CUDA Graph Code Changes)
+```python
+from klein_fastest import DEFAULT_BUCKET_REGISTRY, prepare_decoupled_for_klein, warmup_bucket_pairs
+
+# 1. Register a new bucket (both width & height divisible by 16)
+registry = DEFAULT_BUCKET_REGISTRY.copy()
+registry.register("21:9", 672, 288)
+
+# 2. (Optional, recommended for production) Pre-capture CUDA graphs at startup
+warmup_bucket_pairs(pipe, pairs=[((672, 288), (672, 288)), ((672, 288), (576, 384))])
+
+# 3. Run inference — CUDA graphs capture automatically if not pre-warmed; no NVFP4 re-calibration needed
+plan = prepare_decoupled_for_klein("input.jpg", output_spec="21:9", registry=registry)
+```
+Full details (CUDA graph sharing vs first-call capture, `max_rows=4096` limit, and RoPE invariants) are in [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md).
+
+---
+
+## 5. Guide for Agents & Contributors
+
+If you are an agent or new engineer extending this repository:
+1. Read [`AGENTS.md`](AGENTS.md) and [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) before editing core files.
+2. Keep `klein_fastest/` Modal-free and keep `klein_fastest/buckets.py` pure stdlib at import time.
+3. Put active production documentation in `docs/` and historical experiment notes in `archive/docs/`.
+4. Verify every change with `python3 -m unittest discover -s tests -v` and (for runtime changes) `modal run --detach benchmarks/modal_app.py --decoupled-verify --run-tag <tag>`, then re-deploy with `modal deploy benchmarks/modal_app.py` if `klein-fastest-65ms` changed.

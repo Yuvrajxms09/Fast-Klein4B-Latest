@@ -6,7 +6,7 @@ FLUX.2 Klein 4B is a DiT with 4D RoPE where target output latents (plane `t=0`) 
 
 All 9 default buckets in `klein_fastest/buckets.py` are:
 - Divisible by `16` (required by FLUX.2 VAE 8× + 2×2 patchify).
-- Area-matched to `~221,184 px` (`576×384 = 864` tokens), keeping total image tokens in `[1682, 1728]` (**~63–65 ms** eager on RTX PRO 6000).
+- Area-matched to `~221,184 px` (`576×384 = 864` tokens), keeping total image tokens in `[1682, 1728]` (**~64–65 ms** eager on RTX PRO 6000).
 - Designed to collapse into only **4 distinct token counts** (`841`, `850`, `858`, `864`), maximizing CUDA graph sharing across orientations.
 
 | Bucket | Resolution (`W×H`) | Aspect Ratio | Latent Grid | Tokens | Typical Use Case |
@@ -45,30 +45,52 @@ img, _ = run_klein_fastest_edit(
 ### Decoupled cross-aspect editing (e.g., `1024×1024` input → `576×384` output)
 ```python
 plan = prepare_decoupled_for_klein("square_1024.png", output_spec="3:2")  # or (576, 384) or "576x384"
-# ref=464x464 (841 tokens, zero crop!) -> out=576x384 (864 tokens) -> total=1705 tokens (~64 ms)
+# ref=464x464 (841 tokens, zero crop!) -> out=576x384 (864 tokens) -> total=1705 tokens (~65 ms)
 ```
 
-## 3. How to Add New Resolution Buckets in the Future
+## 3. Adding a New Resolution Bucket & CUDA Graph Capture Behavior
 
-### Option A — Runtime registration (per service / request)
-```python
-from klein_fastest import DEFAULT_BUCKET_REGISTRY, prepare_decoupled_for_klein
+You do **not** need to modify any CUDA graph code or re-calibrate NVFP4 scales when adding a new bucket.
 
-registry = DEFAULT_BUCKET_REGISTRY.copy()
-registry.register("21:9", 672, 288)   # Ultrawide cinema (~193k px, 756 tokens)
-registry.register("hd_16:9", 768, 432) # Higher-res 16:9 (1296 tokens)
+### Step 1 — Register the bucket
+- **At runtime (per service / request):**
+  ```python
+  from klein_fastest import DEFAULT_BUCKET_REGISTRY, prepare_decoupled_for_klein
 
-plan = prepare_decoupled_for_klein("input.jpg", output_spec="21:9", registry=registry)
-```
+  registry = DEFAULT_BUCKET_REGISTRY.copy()
+  registry.register("21:9", 672, 288)     # Ultrawide cinema (756 tokens)
+  registry.register("9:21", 288, 672)     # Tall mobile screenshot (756 tokens)
+  plan = prepare_decoupled_for_klein("input.jpg", output_spec="21:9", registry=registry)
+  ```
+- **Permanently in the package:** append a `ResolutionBucket(name, width, height)` to `DEFAULT_BUCKETS` in `klein_fastest/buckets.py`.
 
-### Option B — Add permanently to `DEFAULT_BUCKETS`
-1. Open `klein_fastest/buckets.py` and add a `ResolutionBucket(name, width, height)` entry to `DEFAULT_BUCKETS`.
-2. Ensure both `width` and `height` are divisible by `16`, and that `256 + out_tokens + ref_tokens <= 4096` (`sm120_nvfp4` `max_rows`, default `4096`).
-3. **No NVFP4 re-calibration is required**: `calibrated_static_nvfp4_scales.json` stores per-tensor activation scales, which are independent of token count.
-4. Optional: pre-warm the new bucket at server startup with `warmup_bucket_pairs(pipe, pairs)` from `klein_fastest/pipeline.py` so the first live request pays zero CUDA graph capture latency.
+### Step 2 — How CUDA graphs handle the new bucket automatically
+1. **Same token count as an existing bucket (`841`, `850`, `858`, `864`):**
+   - **Zero new transformer CUDA graphs captured.** `install_transformer_eager_cudagraph` automatically reuses the existing graph for that `total_image_tokens` and refreshes `static_img_ids` + `static_rope` in-place (`< 2 µs`).
+   - Only `TAEF2` encoder/decoder capture a tiny `(H, W)` graph once on first call.
+2. **New token count (e.g., `21:9` = `756` tokens, or higher-res `768×512` = `1536` tokens):**
+   - On the **first call**, `install_transformer_eager_cudagraph` and `install_taef2_eager_cudagraph` automatically run 2 eager warmup passes and capture 4 per-step transformer CUDA graphs + TAEF2 encoder/decoder graphs (~200–300 ms one-time).
+   - Every subsequent call for that shape replays at full steady-state speed (`captures = 0`, `replays = 4`).
+3. **Eliminating first-request latency in production (recommended):**
+   Pre-warm the new `((ref_w, ref_h), (out_w, out_h))` pairs at server startup with `warmup_bucket_pairs`:
+   ```python
+   from klein_fastest import warmup_bucket_pairs
+
+   warmup_bucket_pairs(
+       pipe,
+       pairs=[
+           ((672, 288), (672, 288)),  # 21:9 matched
+           ((672, 288), (576, 384)),  # 21:9 ref -> 3:2 output
+       ],
+   )
+   ```
+4. **NVFP4 static scales:** No re-calibration required. `klein_fastest/calibrated_static_nvfp4_scales.json` stores per-tensor activation scales, which are shape-independent.
+5. **SM120 `max_rows` ceiling (`4096`):**
+   - `validate_bucket_pair` enforces `256 (text) + out_tokens + ref_tokens <= 4096` (the default `max_rows=4096` in `cuda_kernels/sm120_nvfp4.py:prepare_linear`).
+   - If you ever add very high-resolution buckets exceeding `4096` total rows (e.g., `1024×1024` output = `4096` tokens alone), raise `max_rows` in `prepare_linear` / `prepare_transformer_for_speed` and pass the matching `max_rows` to `prepare_decoupled_for_klein(..., max_rows=...)`.
 
 ## 4. Internal CUDA Graph & RoPE Invariants (Do Not Break)
 
-1. **RoPE cache isolation (`flux_pipeline.py`):** `_get_rotary_embeddings_cached` keys on `cache_tag=(gh_out, gw_out, gh_ref, gw_ref)` so orientation pairs with identical token counts (`576×384` vs `384×576`) never collide.
-2. **Layout-aware shared CUDA graphs (`optimizations.py`):** `install_transformer_eager_cudagraph` shares one CUDA graph across layouts with identical tensor shapes, and refreshes `static_img_ids` + `static_rope` in-place (`< 2 µs`) whenever `transformer._klein_layout_tag` changes.
-3. **Shape-keyed step-reuse buffers (`step_reuse.py`):** `_install_multistep_reuse` stores delta buffers keyed by `(key, shape, dtype, device)` in `state["buffers"]` so switching between different token-count buckets never frees memory referenced by another captured CUDA graph.
+1. **RoPE cache isolation (`klein_fastest/flux_pipeline.py`):** `_get_rotary_embeddings_cached` keys on `cache_tag=(gh_out, gw_out, gh_ref, gw_ref)` so orientation pairs with identical token counts (`576×384` vs `384×576`) never collide.
+2. **Layout-aware shared CUDA graphs (`klein_fastest/optimizations.py`):** `install_transformer_eager_cudagraph` shares one CUDA graph across layouts with identical tensor shapes, and refreshes `static_img_ids` + `static_rope` in-place (`< 2 µs`) whenever `transformer._klein_layout_tag` changes.
+3. **Shape-keyed step-reuse & denoiser buffers (`klein_fastest/step_reuse.py`, `klein_fastest/flux_pipeline.py`):** `_install_multistep_reuse` keys delta buffers by `(key, shape, dtype, device)` in `state["buffers"]`, and `_prepare_denoiser_inputs` / `_prepare_denoiser_ids` cache buffers per shape so switching across buckets never frees memory owned by another CUDA graph or triggers allocator churn.
