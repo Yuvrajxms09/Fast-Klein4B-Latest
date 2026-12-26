@@ -154,7 +154,47 @@ Full bucket tables, custom bucket registration (`registry.register(...)`), CUDA 
 python3 -m unittest discover -s tests -v
 ```
 
-### Guide for Agents & Contributors
+---
+
+## 4. Model Weights & Self-Hosted Setup (Non-Modal / Own Cloud)
+
+All weights and dependencies are open-source on Hugging Face and GitHub — no proprietary or gated checkpoints are required.
+
+| Component | Source | How It Is Obtained |
+|---|---|---|
+| **Base FLUX.2 Klein 4B** | [`black-forest-labs/FLUX.2-klein-4B`](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) | Download once locally and pass via `--model-dir` |
+| **Pre-Quantized Qwen3 NVFP4 (27L)** | [`Yuvrajxms09/klein-torchao-artifacts`](https://huggingface.co/Yuvrajxms09/klein-torchao-artifacts) (`7fd5321`) | Auto-downloaded on first run via `huggingface_hub` |
+| **TAEF2 Fast VAE** | [`madebyollin/taef2`](https://huggingface.co/madebyollin/taef2) + [`madebyollin/taesd`](https://github.com/madebyollin/taesd) | Auto-downloaded & cached in `.cache/taef2/` on first run |
+| **Calibrated NVFP4 Activation Scales** | `klein_fastest/calibrated_static_nvfp4_scales.json` | Bundled directly in this repo (`0 ms` load) |
+| **CUTLASS v4.5.2 Headers (SM120)** | [`NVIDIA/cutlass@v4.5.2`](https://github.com/NVIDIA/cutlass/tree/v4.5.2) | Clone once locally and pass via `--cutlass-dir` |
+
+### One-Time Self-Hosted Download Commands
+```bash
+# 1. Download base FLUX.2 Klein 4B weights
+pip install -U huggingface_hub
+huggingface-cli download black-forest-labs/FLUX.2-klein-4B --local-dir /opt/models/flux2-klein-4b
+
+# 2. Sparse-clone CUTLASS v4.5.2 headers (for SM120 NVFP4 CUDA extension)
+git clone --depth 1 --filter=blob:none --sparse --branch v4.5.2 \
+  https://github.com/NVIDIA/cutlass.git /opt/cutlass-v4.5.2
+git -C /opt/cutlass-v4.5.2 sparse-checkout set include tools/util/include
+
+# 3. Install SageAttention 2.2.0 for Blackwell SM120
+git clone --depth 1 https://github.com/thu-ml/SageAttention.git /tmp/SageAttention
+cd /tmp/SageAttention && CC=gcc CXX=g++ TORCH_CUDA_ARCH_LIST="12.0" pip install --no-build-isolation --no-deps .
+
+# 4. Run inference (Qwen3 NVFP4, TAEF2, and SM120 .so extensions auto-fetch/compile & cache on first run)
+python3 -m klein_fastest.pipeline \
+  --model-dir /opt/models/flux2-klein-4b \
+  --cutlass-dir /opt/cutlass-v4.5.2 \
+  --image inputs/deadpool_reference.jpg \
+  --prompt "change the red suit to blue" \
+  --output out.png
+```
+
+---
+
+## 5. Guide for Agents & Contributors
 1. Read [`AGENTS.md`](AGENTS.md), [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md), and [`docs/HIGHRES_BENCHMARKS.md`](docs/HIGHRES_BENCHMARKS.md) before editing core code.
 2. Keep `klein_fastest/` Modal-free and `klein_fastest/buckets.py` pure stdlib at import time.
 3. Run `python3 -m unittest discover -s tests -v`, verify on Modal (`modal run --detach benchmarks/modal_app.py --decoupled-verify`), and re-deploy (`modal deploy benchmarks/modal_app.py`) after runtime changes.
