@@ -1,10 +1,10 @@
-# Repository Operating Instructions (`Yuvrajxms09/Fast-Klein4B-Latest` / `v3-65ms-clean`)
+# Repository Operating Instructions (`Yuvrajxms09/Fast-Klein4B-Latest` / `main`)
 
 ## 1. Production Scope
 
 This repository (`https://github.com/Yuvrajxms09/Fast-Klein4B-Latest`) packages **Klein Fastest** (`klein_fastest/`): full-resolution, 4-step eager FLUX.2 Klein 4B image editing (**~64–65 ms** at `384p`, **~77 ms** at `480p` w/ `384p` ref, **~135–151 ms** at `720p` w/ `384p`/`480p` ref; uncached new-prompt end-to-end latency on NVIDIA RTX PRO 6000 Blackwell `SM120`, `compile_graphs=False`).
 
-- **Approved production schedule (`v3-65ms-clean`):** Step 1 Full | Step 2 Full (`s2_skip=0`) | Step 3 Delta Reuse | Step 4 Full (`s4_skip=0`).
+- **Approved production schedule (`main`):** Step 1 Full | Step 2 Full (`s2_skip=0`) | Step 3 Delta Reuse | Step 4 Full (`s4_skip=0`).
 - **NVFP4 static scales:** Loaded in `0 ms` from `klein_fastest/calibrated_static_nvfp4_scales.json` (calibrated across 17 diverse images × 34 prompts = 136 full-res passes, `1.15×` headroom, per-tensor and shape-independent across all aspect buckets; `+10.64 ms` faster than runtime dynamic NVFP4 at `75.36 ms` with visually tied quality across 26 facial/darkness prompts).
 - **Decoupled aspect-ratio & tier bucketing:** Defined in `klein_fastest/buckets.py` (`384p`, `480p`, `720p` tiers × `9` area-matched buckets each, default `output_spec="576x384"`, `ref_tier="384p"`, extensible via `BucketRegistry.register(...)`; `SM120_NVFP4_MAX_ROWS=8192`). See `docs/DECOUPLED_BUCKETING.md` and `docs/HIGHRES_BENCHMARKS.md`.
 - **Attention backend:** `SageAttention 2.2.0` (`NHD`, `cos=0.9992`). Do **not** replace with `SageAttention 3` FP4 for image resolutions `≤ 720p` — verified slower (`+8.2` to `+17.7 ms`) and lower cosine (`0.9813`) even at `S=6,376` (`ap-orCnt3WHQFUhMRpt0y1fqC`).
