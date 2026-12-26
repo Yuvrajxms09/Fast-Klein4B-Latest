@@ -112,14 +112,30 @@ See [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) for the full 9-
 
 ---
 
-## 2. Verified Performance Summary (`RTX-PRO-6000`)
+## 2. Verified Performance Summary & Timing Contract (`RTX-PRO-6000`)
 
 - **Model & Precision:** FLUX.2 Klein 4B — pre-quantized 27-layer W4A4 NVFP4 Qwen3 (`Yuvrajxms09/klein-torchao-artifacts`) + BF16-first fused-QKV W4A4 NVFP4 FLUX.2 transformer (`89` active CUTLASS SM120 NVFP4 linears) + TAEF2 VAE.
-- **Offline Calibrated Static NVFP4 Scales:** Bundled in `klein_fastest/calibrated_static_nvfp4_scales.json` (`17` diverse images × `34` prompts = `136` full-res passes, `1.15×` headroom, loaded in `0 ms`, shape-independent across all aspect buckets).
-- **Schedule:** 4 full-resolution steps (`guidance_scale=1.0`, `max_sequence_length=256`, `compile_graphs=False` pure eager + layout-aware `CUDAGraph` replay; Steps 1, 2, 4 full, Step 3 delta reuse).
-- **Verified End-to-End Warm Latency (uncached new prompt, GPU server → in-memory `PIL.Image`):**
-  - 8-prompt calibrated suite (`576×384`): **64.04 ms mean** (`63.99 ms` median, `63.84 ms` min).
-  - 9-case decoupled multi-aspect + cross-aspect suite (`3:2`, `4:5`, `2:3`, `1:1`, `4:5→3:2`, `2:3→3:2`, `1024×1024→3:2`): **64.99 ms mean** (`64.85 ms` median, `64.59 ms` min, `0` CUDA graph recaptures).
+- **Offline Calibrated Static NVFP4 Scales:** Bundled in `klein_fastest/calibrated_static_nvfp4_scales.json` (`17` diverse images × `34` prompts = `136` full-res passes, `1.15×` headroom, loaded in `0 ms`, per-tensor and shape-independent across all 9 aspect buckets).
+- **Resolution & Schedule:** Default **`576×384`** (`3:2`) output with decoupled uncropped native reference bucketing (or `output_spec="match_input"` to match input aspect ratio); 4 full-resolution steps (`guidance_scale=1.0`, `max_sequence_length=256`, `compile_graphs=False` pure eager + layout-aware `CUDAGraph` replay; Steps 1, 2, 4 full, Step 3 delta reuse).
+- **What `~65 ms` Covers (Full GPU-Server Inference, Not Denoiser-Only):**
+  - **Included inside `~65 ms`:**
+    1. **Encoding (`prepare`, `~6.4–7.0 ms`):** Uncached new-prompt Qwen3 27-layer NVFP4 text encoding (`seq=256`) overlapped on two CUDA streams with async H2D image transfer + TAEF2 VAE image encoding + latent/noise setup.
+    2. **Sampling / Denoising (`step_1`–`step_4`, `~56.2 ms`):** All 4 FlowMatch denoising + scheduler steps (`step_1 ~18.25 ms`, `step_2 ~18.30 ms`, `step_3 ~1.32 ms` delta reuse, `step_4 ~18.25 ms`).
+    3. **Decoding (`decode`, `~1.7–1.8 ms`):** Latent unpack/unpatchify + TAEF2 VAE decode + GPU `uint8` postprocess + D2H copy → ready in-memory **`PIL.Image`**.
+  - **Excluded from `~65 ms`:**
+    - One-time container cold startup, model loading, and CUDA graph warmup.
+    - One-time CPU image-upload preprocessing (`PIL.Image.open`, EXIF transpose, decoupled bucket Lanczos resize, `[-1, 1]` normalization, and `pin_memory()`) — runs once when the user uploads an image, not per prompt edit.
+    - Post-inference PNG/JPEG disk/byte encoding (`img.save(...)`) and client network transfer.
+- **Verified End-to-End Time per Edit (Uncached New Prompt, Warm Worker):**
+  - 8-prompt calibrated suite (`576×384`): **`64.04 ms` mean** (`63.99 ms` median, `63.84 ms` min).
+  - 20-run 10-resolution × both-modes suite (all 9 buckets `16:9`–`9:16`, `match_input` + `576×384`): **`64.95 ms` mean** (`64.89 ms` median, `64.03 ms` min, `0` CUDA graph recaptures).
+  - 26-prompt facial & dark/nighttime suite (`576×384` default): **`64.71 ms` mean** (`64.65 ms` median; `+10.64 ms` faster than runtime dynamic NVFP4 at `75.36 ms` with visually equivalent quality).
+- **Sample Inputs & Outputs:**
+  - Sample input images are checked into [`inputs/`](inputs/) (`blue_car_resize.jpeg`, `bird_reference.jpg`, `deadpool_reference.jpg`, `portrait_reference.jpg`).
+  - Output PNGs and per-request trace manifests (`benchmark.json`) are saved on the Modal volume under `/mnt/flux2-klein-4b-assets/bench_outputs_klein_fastest/<run-tag>/` and downloaded with:
+    ```bash
+    modal volume get flux2-klein-4b-diffusers-assets bench_outputs_klein_fastest/<run-tag> ./outputs/
+    ```
 
 ---
 
