@@ -33,6 +33,11 @@ from realtime.worker import InferenceWorker, SimulationBackend
 logger = logging.getLogger(__name__)
 
 
+def _worker_is_simulated(worker: InferenceWorker | None) -> bool:
+    backend = getattr(worker, "_backend", None)
+    return getattr(backend, "backend_name", None) == "cpu-simulation"
+
+
 @dataclass(frozen=True)
 class RealtimeConfig:
     width: int = 576
@@ -451,7 +456,7 @@ def create_app(
                 "width": service.config.width,
                 "height": service.config.height,
                 "jpeg_quality": service.config.jpeg_quality,
-                "simulation": os.environ.get("REALTIME_SIMULATION", "1") != "0",
+                "simulation": _worker_is_simulated(service.worker),
             }
         )
 
@@ -522,7 +527,7 @@ async def _serve_websocket(websocket: Any, service: RealtimeService) -> None:
             "width": config.width,
             "height": config.height,
             "jpeg_quality": config.jpeg_quality,
-            "simulated": os.environ.get("REALTIME_SIMULATION", "1") != "0",
+            "simulated": _worker_is_simulated(service.worker),
         }
     )
     upload_id: str | None = None

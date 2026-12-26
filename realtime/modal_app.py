@@ -43,6 +43,7 @@ class KleinRealtimeContainer:
 
     @modal.enter()
     def load(self) -> None:
+        os.environ["REALTIME_SIMULATION"] = "0"
         from realtime.klein_backend import KleinBackend
         from realtime.worker import InferenceWorker
 
