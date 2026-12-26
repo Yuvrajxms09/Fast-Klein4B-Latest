@@ -130,6 +130,9 @@ See [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) for the full 9-
   - 8-prompt calibrated suite (`576×384`): **`64.04 ms` mean** (`63.99 ms` median, `63.84 ms` min).
   - 20-run 10-resolution × both-modes suite (all 9 buckets `16:9`–`9:16`, `match_input` + `576×384`): **`64.95 ms` mean** (`64.89 ms` median, `64.03 ms` min, `0` CUDA graph recaptures).
   - 26-prompt facial & dark/nighttime suite (`576×384` default): **`64.71 ms` mean** (`64.65 ms` median; `+10.64 ms` faster than runtime dynamic NVFP4 at `75.36 ms` with visually equivalent quality).
+  - High-resolution decoupled reference tiers (`SageAttention 2.2.0`, `max_rows=8192`):
+    - **`480p` (`720×480`):** **`80.08 ms`** with `ref_tier="384p"` (**`1.20×`** faster than `95.82 ms` matched `480p`).
+    - **`720p` (`1088×720`):** **`151.54 ms`** with `ref_tier="480p"` (**`1.46×`**) and **`135.07 ms`** with `ref_tier="384p"` (**`1.62×`** faster than `219.01 ms` matched `720p`). See [`docs/HIGHRES_BENCHMARKS.md`](docs/HIGHRES_BENCHMARKS.md).
 - **Sample Inputs & Outputs:**
   - Sample input images are checked into [`inputs/`](inputs/) (`blue_car_resize.jpeg`, `bird_reference.jpg`, `deadpool_reference.jpg`, `portrait_reference.jpg`).
   - Output PNGs and per-request trace manifests (`benchmark.json`) are saved on the Modal volume under `/mnt/flux2-klein-4b-assets/bench_outputs_klein_fastest/<run-tag>/` and downloaded with:
@@ -160,7 +163,8 @@ See [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) for the full 9-
 │   ├── modal_app.py                           # Deployed Modal app (`klein-fastest-65ms`) & CLI
 │   └── modal_runtime.py                       # Modal image, volume, and SM120 `.so` cache builder
 ├── docs/                                      # Active production documentation
-│   └── DECOUPLED_BUCKETING.md                 # Multi-aspect bucketing guide & extension instructions
+│   ├── DECOUPLED_BUCKETING.md                 # Multi-aspect & 384p/480p/720p tier guide
+│   └── HIGHRES_BENCHMARKS.md                  # 480p/720p decoupled ref, Sage2 vs Sage3, static vs dynamic A/B
 ├── tests/                                     # Fast CPU unit tests (`python3 -m unittest discover tests`)
 │   └── test_buckets.py
 ├── inputs/                                    # Default 4-image evaluation suite

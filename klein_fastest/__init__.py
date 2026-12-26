@@ -5,25 +5,35 @@ from __future__ import annotations
 from typing import Any
 
 from klein_fastest.buckets import (
+    BUCKETS_384P,
+    BUCKETS_480P,
+    BUCKETS_720P,
     DEFAULT_BUCKET_REGISTRY,
     DEFAULT_BUCKETS,
     DEFAULT_OUTPUT_SPEC,
+    TIER_REGISTRIES,
     BucketRegistry,
     DecoupledResolutionPlan,
     ResolutionBucket,
+    get_tier_registry,
     prepare_decoupled_for_klein,
     snap_to_stride,
     validate_bucket_pair,
 )
 
 __all__ = [
+    "BUCKETS_384P",
+    "BUCKETS_480P",
+    "BUCKETS_720P",
     "BucketRegistry",
     "DEFAULT_BUCKETS",
     "DEFAULT_BUCKET_REGISTRY",
     "DEFAULT_OUTPUT_SPEC",
+    "TIER_REGISTRIES",
     "DecoupledResolutionPlan",
     "ResolutionBucket",
     "build_sm120_extensions",
+    "get_tier_registry",
     "load_klein_fastest_pipeline",
     "prepare_decoupled_for_klein",
     "prepare_pil_for_klein",

@@ -21,16 +21,20 @@ All 9 default buckets in `klein_fastest/buckets.py` are:
 | `2:3` | `384×576` | `0.667` | `24×36` | `864` | DSLR portrait / poster |
 | `9:16` | `352×624` | `0.564` | `22×39` | `858` | Vertical mobile / Reels / Shorts |
 
-## 2. Usage
+## 2. Usage (Tiers & Decoupled Reference Resolution)
+
+### Built-in Resolution Tiers (`384p`, `480p`, `720p`)
+Every tier has the same 9 popular aspect ratios (`16:9`, `3:2`, `4:3`, `5:4`, `1:1`, `4:5`, `3:4`, `2:3`, `9:16`):
+- **`384p` (`BUCKETS_384P`, default):** `576×384` (`3:2`), `~850` tok/image → **`~65 ms`**
+- **`480p` (`BUCKETS_480P`):** `720×480` (`3:2`), `~1,350` tok/image → **`~96 ms` matched**, **`~80 ms`** with `ref_tier="384p"` (`1.20×`)
+- **`720p` (`BUCKETS_720P`):** `1088×720` (`3:2`), `~3,060` tok/image → **`~219 ms` matched**, **`~152 ms`** with `ref_tier="480p"` (`1.43×`), **`~135 ms`** with `ref_tier="384p"` (`1.62×`)
 
 ### Default: Any Input Resolution → `576×384` Output (Zero Subject Cropping)
 ```python
 from klein_fastest import prepare_decoupled_for_klein, run_klein_fastest_edit
 
-# Defaults to output_spec="576x384" (3:2):
-# - 1024x1024 (1:1) -> ref=464x464 (841 tok, uncropped) -> out=576x384 (864 tok) -> ~65 ms
-# - 495x619   (4:5) -> ref=416x528 (858 tok, uncropped) -> out=576x384 (864 tok) -> ~65 ms
-plan = prepare_decoupled_for_klein("deadpool.jpg")  # output_spec="576x384" by default
+# Defaults to ref_tier="384p", output_spec="576x384" (3:2):
+plan = prepare_decoupled_for_klein("deadpool.jpg")
 prep = pipe.image_processor.preprocess(
     plan.ref_pil, height=plan.ref_bucket.height, width=plan.ref_bucket.width, resize_mode="crop"
 ).pin_memory()
@@ -44,13 +48,13 @@ img, _ = run_klein_fastest_edit(
 )
 ```
 
-### Optional: Native-Aspect Output (`output_spec="match_input"`)
+### Fast `480p` (`~80 ms`) and Fast `720p` (`~135–152 ms`) via Decoupled `ref_tier`
 ```python
-# Preserves the input's native aspect ratio in its matched bucket:
-# - 495x619   (4:5)  -> ref=416x528 -> out=416x528 (~64 ms)
-# - 1024x1024 (1:1)  -> ref=464x464 -> out=464x464 (~64 ms)
-# - 1280x720  (16:9) -> ref=624x352 -> out=624x352 (~65 ms)
-plan = prepare_decoupled_for_klein("deadpool.jpg", output_spec="match_input")
+# 480p native-aspect output with 384p reference (~80 ms, 1.20x faster than matched 480p)
+plan_480 = prepare_decoupled_for_klein("photo.jpg", ref_tier="384p", output_tier="480p", output_spec="match_input")
+
+# 720p native-aspect output with 480p reference (~152 ms, 1.43x faster) or 384p reference (~135 ms, 1.62x faster)
+plan_720 = prepare_decoupled_for_klein("photo.jpg", ref_tier="480p", output_tier="720p", output_spec="match_input")
 ```
 
 ## 3. Adding a New Resolution Bucket & CUDA Graph Capture Behavior
@@ -90,9 +94,9 @@ You do **not** need to modify any CUDA graph code or re-calibrate NVFP4 scales w
    )
    ```
 4. **NVFP4 static scales:** No re-calibration required. `klein_fastest/calibrated_static_nvfp4_scales.json` stores per-tensor activation scales, which are shape-independent.
-5. **SM120 `max_rows` ceiling (`4096`):**
-   - `validate_bucket_pair` enforces `256 (text) + out_tokens + ref_tokens <= 4096` (the default `max_rows=4096` in `cuda_kernels/sm120_nvfp4.py:prepare_linear`).
-   - If you ever add very high-resolution buckets exceeding `4096` total rows (e.g., `1024×1024` output = `4096` tokens alone), raise `max_rows` in `prepare_linear` / `prepare_transformer_for_speed` and pass the matching `max_rows` to `prepare_decoupled_for_klein(..., max_rows=...)`.
+5. **SM120 `max_rows` ceiling (`8192`):**
+   - `validate_bucket_pair` enforces `256 (text) + out_tokens + ref_tokens <= 8192` (matching `cuda_kernels/sm120_nvfp4.py:prepare_linear(..., max_rows=8192)`), which covers all `384p`, `480p`, and `720p` matched & decoupled buckets (`max = 6,472` rows).
+   - If you ever add >720p buckets exceeding `8192` total rows (e.g., `1080p`), raise `max_rows` in `prepare_linear` and pass the matching `max_rows` to `prepare_decoupled_for_klein(..., max_rows=...)`.
 
 ## 4. Internal CUDA Graph & RoPE Invariants (Do Not Break)
 

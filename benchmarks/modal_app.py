@@ -174,6 +174,8 @@ def run_inference(
     spec_items: list[dict[str, Any]] | None = None,
     preprocess_mode: str = "decoupled",
     output_spec: str = "576x384",
+    ref_tier: str = "384p",
+    output_tier: str = "384p",
 ) -> dict[str, Any]:
     import torch
     from PIL import Image, ImageOps
@@ -243,7 +245,9 @@ def run_inference(
     for item in spec_items:
         img_key = item["image_key"]
         item_out_spec = item.get("output_spec", output_spec)
-        cache_key = f"{img_key}::{item_out_spec}"
+        item_ref_tier = item.get("ref_tier", ref_tier)
+        item_out_tier = item.get("output_tier", output_tier)
+        cache_key = f"{img_key}::{item_ref_tier}::{item_out_tier}::{item_out_spec}"
         if cache_key in prepared_entries:
             continue
         raw_pil = Image.open(item["image_path"]).convert("RGB")
@@ -251,7 +255,13 @@ def run_inference(
             rw, rh = item["resize_input"]
             raw_pil = ImageOps.fit(raw_pil, (int(rw), int(rh)), method=Image.Resampling.LANCZOS)
         if preprocess_mode == "decoupled":
-            plan = prepare_decoupled_for_klein(raw_pil, output_spec=item_out_spec, upscale_method="lanczos")
+            plan = prepare_decoupled_for_klein(
+                raw_pil,
+                output_spec=item_out_spec,
+                ref_tier=item_ref_tier,
+                output_tier=item_out_tier,
+                upscale_method="lanczos",
+            )
             pil_img = plan.ref_pil
             ref_h, ref_w = plan.ref_bucket.hw
             out_h, out_w = plan.out_bucket.hw
@@ -379,7 +389,9 @@ def run_inference(
         img_key = item["image_key"]
         prompt = item["prompt"]
         item_out_spec = item.get("output_spec", output_spec)
-        ent = prepared_entries[f"{img_key}::{item_out_spec}"]
+        item_ref_tier = item.get("ref_tier", ref_tier)
+        item_out_tier = item.get("output_tier", output_tier)
+        ent = prepared_entries[f"{img_key}::{item_ref_tier}::{item_out_tier}::{item_out_spec}"]
         pipe._prompt_cache.clear()
         stage_timings: dict[str, Any] = {}
         trace_info: dict[str, Any] = {}
@@ -451,6 +463,8 @@ def main(
     spec_json: str = "",
     preprocess_mode: str = "decoupled",
     output_spec: str = "576x384",
+    ref_tier: str = "384p",
+    output_tier: str = "384p",
     decoupled_verify: bool = False,
 ) -> None:
     if spec_json:
@@ -464,6 +478,8 @@ def main(
         spec_items=spec_items,
         preprocess_mode=preprocess_mode,
         output_spec=output_spec,
+        ref_tier=ref_tier,
+        output_tier=output_tier,
     )
     s = res["inference_summary_ms"]
     print(f"Inference time: mean={s['mean']:.2f} ms, median={s['median']:.2f} ms, min={s['min']:.2f} ms")

@@ -11,11 +11,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from klein_fastest import (  # noqa: E402
+    BUCKETS_384P,
+    BUCKETS_480P,
+    BUCKETS_720P,
     DEFAULT_BUCKET_REGISTRY,
     DEFAULT_BUCKETS,
     DEFAULT_OUTPUT_SPEC,
+    TIER_REGISTRIES,
     BucketRegistry,
     ResolutionBucket,
+    get_tier_registry,
     snap_to_stride,
     validate_bucket_pair,
 )
@@ -77,10 +82,28 @@ class TestBucketRegistry(unittest.TestCase):
         b2 = ResolutionBucket("3:2", 576, 384)
         self.assertEqual(validate_bucket_pair(b1, b2), 256 + 841 + 864)
 
-        # Oversized pair exceeding sm120_nvfp4 max_rows=4096 fails fast
-        huge = ResolutionBucket("huge", 1024, 1024)  # 4096 tokens alone
+        # Valid 720p matched pair passes under default max_rows=8192
+        b720 = get_tier_registry("720p").get("3:2")
+        self.assertEqual(validate_bucket_pair(b720, b720), 256 + 3060 + 3060)
+
+        # Oversized pair exceeding sm120_nvfp4 max_rows=8192 fails fast
+        huge = ResolutionBucket("huge", 1920, 1088)  # 8160 tokens alone
         with self.assertRaises(ValueError):
             validate_bucket_pair(b1, huge)
+
+    def test_all_resolution_tiers_valid(self) -> None:
+        self.assertEqual(set(TIER_REGISTRIES.keys()), {"384p", "480p", "720p"})
+        self.assertEqual(len(BUCKETS_384P), 9)
+        self.assertEqual(len(BUCKETS_480P), 9)
+        self.assertEqual(len(BUCKETS_720P), 9)
+        for tier_name, reg in TIER_REGISTRIES.items():
+            for b in reg.buckets:
+                self.assertEqual(b.width % 16, 0, f"{tier_name}:{b.name}")
+                self.assertEqual(b.height % 16, 0, f"{tier_name}:{b.name}")
+                # Every matched bucket in 384p/480p/720p must fit inside SM120 max_rows=8192
+                validate_bucket_pair(b, b)
+        with self.assertRaises(KeyError):
+            get_tier_registry("1080p")
 
     def test_registry_copy_isolation(self) -> None:
         reg = BucketRegistry()

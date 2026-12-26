@@ -303,6 +303,18 @@ def main() -> None:
         default="576x384",
         help="Target output resolution: '576x384' (default), 'match_input' (preserve input aspect ratio), bucket name ('3:2', '1:1', '16:9', '4:5', '2:3'), or 'WxH'",
     )
+    parser.add_argument(
+        "--ref-tier",
+        choices=("384p", "480p", "720p"),
+        default="384p",
+        help="Reference image resolution tier (use 384p/480p ref with 480p/720p output for 1.20x-1.62x speedup)",
+    )
+    parser.add_argument(
+        "--output-tier",
+        choices=("384p", "480p", "720p"),
+        default="384p",
+        help="Output resolution tier when --output-size is 'match_input' or a named aspect ratio ('3:2', '16:9', etc.)",
+    )
     parser.add_argument("--warmup", type=int, default=3)
     args = parser.parse_args()
 
@@ -315,7 +327,12 @@ def main() -> None:
     pipe = load_klein_fastest_pipeline(model_dir=args.model_dir, cutlass_dir=args.cutlass_dir)
     raw_pil = Image.open(args.image).convert("RGB")
     if args.preprocess_mode == "decoupled":
-        plan = prepare_decoupled_for_klein(raw_pil, output_spec=args.output_size)
+        plan = prepare_decoupled_for_klein(
+            raw_pil,
+            output_spec=args.output_size,
+            ref_tier=args.ref_tier,
+            output_tier=args.output_tier,
+        )
         pil_img = plan.ref_pil
         ref_h, ref_w = plan.ref_bucket.hw
         out_h, out_w = plan.out_bucket.hw

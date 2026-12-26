@@ -6,7 +6,8 @@ This repository packages **Klein Fastest** (`klein_fastest/`): full-resolution, 
 
 - **Approved production schedule (`v3-65ms-clean`):** Step 1 Full | Step 2 Full (`s2_skip=0`) | Step 3 Delta Reuse | Step 4 Full (`s4_skip=0`).
 - **NVFP4 static scales:** Loaded in `0 ms` from `klein_fastest/calibrated_static_nvfp4_scales.json` (calibrated across 17 diverse images × 34 prompts = 136 full-res passes, `1.15×` headroom, per-tensor and shape-independent across all aspect buckets).
-- **Decoupled aspect-ratio bucketing:** Defined in `klein_fastest/buckets.py` (`9` area-matched buckets collapsing into `4` token counts, extensible via `BucketRegistry.register(...)`). See `docs/DECOUPLED_BUCKETING.md`.
+- **Decoupled aspect-ratio & tier bucketing:** Defined in `klein_fastest/buckets.py` (`384p`, `480p`, `720p` tiers × `9` area-matched buckets each, extensible via `BucketRegistry.register(...)`; `SM120_NVFP4_MAX_ROWS=8192`). See `docs/DECOUPLED_BUCKETING.md` and `docs/HIGHRES_BENCHMARKS.md`.
+- **Attention backend:** `SageAttention 2.2.0` (`NHD`, `cos=0.9992`). Do **not** replace with `SageAttention 3` FP4 for image resolutions `≤ 720p` — verified slower (`+8.2` to `+17.7 ms`) and lower cosine (`0.9813`) even at `S=6,376` (`ap-orCnt3WHQFUhMRpt0y1fqC`).
 
 ## 2. How to Add New Resolution Buckets (Agent Playbook)
 
@@ -16,7 +17,7 @@ This repository packages **Klein Fastest** (`klein_fastest/`): full-resolution, 
    - Buckets with a new token count automatically capture CUDA graphs on their first call (~200–300 ms one-time) and replay thereafter.
    - To eliminate first-request capture latency in production, pass the new `((ref_w, ref_h), (out_w, out_h))` pairs to `warmup_bucket_pairs(pipe, pairs)` in `klein_fastest/pipeline.py`.
 3. **No NVFP4 re-calibration needed** (static scales are per-tensor and shape-independent).
-4. **SM120 row ceiling (`4096`):** `validate_bucket_pair` enforces `256 + out_tokens + ref_tokens <= 4096`. If adding >1MP buckets that exceed `4096` total rows, raise `max_rows` in `cuda_kernels/sm120_nvfp4.py:prepare_linear` and pass the same `max_rows` to `prepare_decoupled_for_klein`.
+4. **SM120 row ceiling (`8192`):** `validate_bucket_pair` enforces `256 + out_tokens + ref_tokens <= 8192` (covering all `384p`, `480p`, and `720p` matched & decoupled buckets). If adding `1080p` buckets exceeding `8192` total rows, raise `max_rows` in `cuda_kernels/sm120_nvfp4.py:prepare_linear` and pass the same `max_rows` to `prepare_decoupled_for_klein`.
 
 ## 3. Mandatory Guardrails (Do Not Break)
 

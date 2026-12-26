@@ -22,7 +22,7 @@ def register_extension(extension: Any) -> None:
 
 
 def prepare_linear(
-    module: torch.nn.Linear, weight: Any, *, max_rows: int = 4096
+    module: torch.nn.Linear, weight: Any, *, max_rows: int = 8192
 ) -> None:
     if _extension is None:
         raise RuntimeError("SM120 NVFP4 extension has not been registered")

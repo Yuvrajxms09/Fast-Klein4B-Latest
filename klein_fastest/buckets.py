@@ -23,12 +23,13 @@ if TYPE_CHECKING:
     from klein_fastest.preprocess import UpscaleMethod
 
 LATENT_STRIDE = 16
-TARGET_BUCKET_AREA = 576 * 384  # 221,184 px (864 latent tokens)
+TARGET_BUCKET_AREA = 576 * 384  # 221,184 px (864 latent tokens, 384p tier)
 DEFAULT_OUTPUT_SPEC = "576x384"
 DEFAULT_MAX_SEQUENCE_LENGTH = 256
-SM120_NVFP4_MAX_ROWS = 4096
+SM120_NVFP4_MAX_ROWS = 8192
 
 RefFitMode = Literal["cover", "stretch"]
+ResolutionTier = Literal["384p", "480p", "720p"]
 
 
 def snap_to_stride(value: int, stride: int = LATENT_STRIDE) -> int:
@@ -88,9 +89,11 @@ class ResolutionBucket:
         return (self.height, self.width)
 
 
-# 9 popular production aspect ratios, all area-matched to ~221,184 px (576x384 = 864 tokens)
-# and collapsing into just 4 distinct token counts (841, 850, 858, 864) for maximal CUDA graph sharing.
-DEFAULT_BUCKETS: tuple[ResolutionBucket, ...] = (
+# 9 popular production aspect ratios per resolution tier (all divisible by 16):
+# - 384p (~221k px, 841-864 tok): ~65 ms eager (default real-time tier)
+# - 480p (~346k px, 1344-1372 tok): ~96 ms matched, ~80 ms with 384p ref (1.20x)
+# - 720p (~783k px, 3025-3108 tok): ~219 ms matched, ~152 ms with 480p ref (1.43x), ~135 ms with 384p ref (1.62x)
+BUCKETS_384P: tuple[ResolutionBucket, ...] = (
     ResolutionBucket("16:9", 624, 352),  # ar=1.773, 858 tokens (widescreen / YouTube / TV)
     ResolutionBucket("3:2", 576, 384),   # ar=1.500, 864 tokens (DSLR landscape / Klein baseline)
     ResolutionBucket("4:3", 544, 400),   # ar=1.360, 850 tokens (classic photo / tablet landscape)
@@ -101,6 +104,32 @@ DEFAULT_BUCKETS: tuple[ResolutionBucket, ...] = (
     ResolutionBucket("2:3", 384, 576),   # ar=0.667, 864 tokens (DSLR portrait / poster)
     ResolutionBucket("9:16", 352, 624),  # ar=0.564, 858 tokens (vertical mobile / Reels / Shorts)
 )
+
+BUCKETS_480P: tuple[ResolutionBucket, ...] = (
+    ResolutionBucket("16:9", 784, 448),  # ar=1.750, 1372 tokens
+    ResolutionBucket("3:2", 720, 480),   # ar=1.500, 1350 tokens
+    ResolutionBucket("4:3", 672, 512),   # ar=1.313, 1344 tokens
+    ResolutionBucket("5:4", 656, 528),   # ar=1.242, 1353 tokens
+    ResolutionBucket("1:1", 592, 592),   # ar=1.000, 1369 tokens
+    ResolutionBucket("4:5", 528, 656),   # ar=0.805, 1353 tokens
+    ResolutionBucket("3:4", 512, 672),   # ar=0.762, 1344 tokens
+    ResolutionBucket("2:3", 480, 720),   # ar=0.667, 1350 tokens
+    ResolutionBucket("9:16", 448, 784),  # ar=0.571, 1372 tokens
+)
+
+BUCKETS_720P: tuple[ResolutionBucket, ...] = (
+    ResolutionBucket("16:9", 1184, 672),  # ar=1.762, 3108 tokens
+    ResolutionBucket("3:2", 1088, 720),   # ar=1.511, 3060 tokens
+    ResolutionBucket("4:3", 1024, 768),   # ar=1.333, 3072 tokens
+    ResolutionBucket("5:4", 992, 784),    # ar=1.265, 3038 tokens
+    ResolutionBucket("1:1", 880, 880),    # ar=1.000, 3025 tokens
+    ResolutionBucket("4:5", 784, 992),    # ar=0.790, 3038 tokens
+    ResolutionBucket("3:4", 768, 1024),   # ar=0.750, 3072 tokens
+    ResolutionBucket("2:3", 720, 1088),   # ar=0.662, 3060 tokens
+    ResolutionBucket("9:16", 672, 1184),  # ar=0.568, 3108 tokens
+)
+
+DEFAULT_BUCKETS: tuple[ResolutionBucket, ...] = BUCKETS_384P
 
 
 def validate_bucket_pair(
@@ -276,26 +305,43 @@ class BucketRegistry:
         return ResolutionBucket(name=f"custom_{snapped_w}x{snapped_h}", width=snapped_w, height=snapped_h)
 
 
-DEFAULT_BUCKET_REGISTRY = BucketRegistry(DEFAULT_BUCKETS)
+DEFAULT_BUCKET_REGISTRY = BucketRegistry(BUCKETS_384P)
+TIER_REGISTRIES: dict[str, BucketRegistry] = {
+    "384p": DEFAULT_BUCKET_REGISTRY,
+    "480p": BucketRegistry(BUCKETS_480P),
+    "720p": BucketRegistry(BUCKETS_720P),
+}
+
+
+def get_tier_registry(tier: str) -> BucketRegistry:
+    """Return the BucketRegistry for a named resolution tier ('384p', '480p', '720p')."""
+    if tier not in TIER_REGISTRIES:
+        available = ", ".join(TIER_REGISTRIES.keys())
+        raise KeyError(f"Unknown resolution tier {tier!r}. Available tiers: {available}")
+    return TIER_REGISTRIES[tier]
 
 
 def prepare_decoupled_for_klein(
     image: str | Path | Image.Image,
     *,
     output_spec: str | tuple[int, int] | ResolutionBucket | None = DEFAULT_OUTPUT_SPEC,
-    registry: BucketRegistry = DEFAULT_BUCKET_REGISTRY,
+    registry: BucketRegistry | None = None,
+    ref_tier: str | None = None,
+    output_tier: str | None = None,
     ref_fit: RefFitMode = "cover",
     upscale_method: UpscaleMethod = "lanczos",
     max_rows: int = SM120_NVFP4_MAX_ROWS,
 ) -> DecoupledResolutionPlan:
-    """Prepare any arbitrary-resolution image using decoupled aspect-ratio bucketing.
+    """Prepare any arbitrary-resolution image using decoupled aspect-ratio & tier bucketing.
 
     1. Loads with exact ComfyUI EXIF orientation & RGB conversion.
-    2. Matches the reference image to its closest area-matched aspect-ratio bucket
-       (preserving subject framing; never aggressively cropping portraits to landscape).
-    3. Independently resolves and validates the requested output bucket — defaults to
-       ``"576x384"`` (3:2); pass ``"match_input"`` to preserve the input's native aspect
-       ratio, a named bucket (``"1:1"``, ``"16:9"``, ``"4:5"``), or an explicit ``(W, H)``.
+    2. Matches the reference image to its closest aspect-ratio bucket in ``ref_registry``
+       (defaulting to ``384p``; pass ``ref_tier="480p"`` or ``"384p"`` to decouple reference
+       resolution from a higher ``output_tier`` such as ``"720p"`` for 1.43x-1.62x speedup).
+    3. Independently resolves and validates the requested output bucket from ``out_registry``
+       — defaults to ``"576x384"`` (3:2); pass ``"match_input"`` to preserve the input's
+       native aspect ratio at ``output_tier``, a named bucket (``"1:1"``, ``"16:9"``),
+       or an explicit ``(W, H)``.
     """
     from klein_fastest.preprocess import (
         common_upscale_comfy,
@@ -303,12 +349,18 @@ def prepare_decoupled_for_klein(
         tensor_to_pil_comfy,
     )
 
+    ref_registry = get_tier_registry(ref_tier) if ref_tier is not None else (registry or DEFAULT_BUCKET_REGISTRY)
+    out_registry = get_tier_registry(output_tier) if output_tier is not None else (registry or ref_registry)
+
     tensor = load_image_comfy(image)  # [1, H, W, 3] float32 [0, 1]
     orig_h = int(tensor.shape[1])
     orig_w = int(tensor.shape[2])
 
-    ref_bucket = registry.match_aspect_ratio(orig_w, orig_h)
-    out_bucket = registry.resolve_output(output_spec, ref_bucket=ref_bucket)
+    ref_bucket = ref_registry.match_aspect_ratio(orig_w, orig_h)
+    if output_spec is None or output_spec == "match_input":
+        out_bucket = out_registry.match_aspect_ratio(orig_w, orig_h)
+    else:
+        out_bucket = out_registry.resolve_output(output_spec, ref_bucket=ref_bucket)
     validate_bucket_pair(ref_bucket, out_bucket, max_rows=max_rows)
 
     crop_mode = "center" if ref_fit == "cover" else "disabled"
