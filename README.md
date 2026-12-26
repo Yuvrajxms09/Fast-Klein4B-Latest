@@ -108,7 +108,24 @@ image_out, _ = run_klein_fastest_edit(
 image_out.save("out.png")
 ```
 
-See [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) for the full 9-bucket table, cross-aspect examples (`1024×1024 → 576×384`), and instructions for registering custom buckets.
+### How Resolution & Aspect Ratios Work (Plain-English Two-Canvas Guide)
+
+FLUX.2 Klein treats the **input reference image** and the **generated output canvas** as two independent grids. That lets us do two things at once:
+1. **Never crop subjects & never encode raw 4K/1024×1024 uploads:** Before VAE encoding, any upload is resized proportionally (preserving its native aspect ratio) into a small **`ref_tier`** bucket (`384p` or `480p`).
+2. **Generate any output size independently:** Controlled by just 3 parameters:
+   - **`ref_tier`** (`"384p"` default, `"480p"`, `"720p"`): Size tier used to encode the **input reference image**. Keeping `ref_tier="384p"` (or `"480p"`) while generating `480p`/`720p` output cuts `18–36%` of tokens for a **1.20×–1.62× speedup** with sharp facial identity.
+   - **`output_spec`** (`"576x384"` default, `"match_input"`, `"3:2"`, `"1:1"`, `"16:9"`, or `"WxH"`): Target **output resolution or aspect ratio**. Pass `"match_input"` to preserve the uploaded image's exact aspect ratio.
+   - **`output_tier`** (`"384p"` default, `"480p"`, `"720p"`): Resolution tier used when `output_spec` is `"match_input"` or a named ratio (`"3:2"`, `"16:9"`, etc.).
+
+| Goal (for any uploaded photo, e.g. `1024×1024` or `4:5` portrait) | Parameters to Pass | Live Latency |
+|---|---|---:|
+| **Default real-time `576×384`** (uncropped ref → `576×384` out) | *(defaults)* `output_spec="576x384"` | **`~64–65 ms`** |
+| **Native aspect ratio at `384p`** (e.g. `4:5` → `416×528`) | `output_spec="match_input"` | **`~64–65 ms`** |
+| **Fast `480p` native aspect** (e.g. `3:2` → `720×480`) | `ref_tier="384p", output_tier="480p", output_spec="match_input"` | **`~77 ms`** |
+| **Fast `720p` native aspect** (e.g. `3:2` → `1088×720`) | `ref_tier="384p", output_tier="720p", output_spec="match_input"` | **`~135 ms`** |
+| **Extra-sharp `720p` native aspect** (`480p` ref → `720p` out) | `ref_tier="480p", output_tier="720p", output_spec="match_input"` | **`~151 ms`** |
+
+See [`docs/DECOUPLED_BUCKETING.md`](docs/DECOUPLED_BUCKETING.md) and [`docs/HIGHRES_BENCHMARKS.md`](docs/HIGHRES_BENCHMARKS.md) for the full 9-bucket tables and instructions for adding custom buckets.
 
 ---
 
