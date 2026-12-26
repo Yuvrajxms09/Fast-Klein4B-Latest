@@ -300,8 +300,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--output-size",
-        default="match_input",
-        help="Target output bucket ('match_input', '3:2', '1:1', '16:9', '4:5', '2:3', or 'WxH' like '576x384')",
+        default="576x384",
+        help="Target output resolution: '576x384' (default), 'match_input' (preserve input aspect ratio), bucket name ('3:2', '1:1', '16:9', '4:5', '2:3'), or 'WxH'",
     )
     parser.add_argument("--warmup", type=int, default=3)
     args = parser.parse_args()

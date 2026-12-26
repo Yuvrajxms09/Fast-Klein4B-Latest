@@ -23,12 +23,14 @@ All 9 default buckets in `klein_fastest/buckets.py` are:
 
 ## 2. Usage
 
-### Native-aspect in-place editing (`output_spec="match_input"`)
+### Default: Any Input Resolution → `576×384` Output (Zero Subject Cropping)
 ```python
 from klein_fastest import prepare_decoupled_for_klein, run_klein_fastest_edit
 
-plan = prepare_decoupled_for_klein("deadpool.jpg", output_spec="match_input")
-# deadpool.jpg (495x619, 4:5) -> ref=416x528, out=416x528 (head & boots preserved!)
+# Defaults to output_spec="576x384" (3:2):
+# - 1024x1024 (1:1) -> ref=464x464 (841 tok, uncropped) -> out=576x384 (864 tok) -> ~65 ms
+# - 495x619   (4:5) -> ref=416x528 (858 tok, uncropped) -> out=576x384 (864 tok) -> ~65 ms
+plan = prepare_decoupled_for_klein("deadpool.jpg")  # output_spec="576x384" by default
 prep = pipe.image_processor.preprocess(
     plan.ref_pil, height=plan.ref_bucket.height, width=plan.ref_bucket.width, resize_mode="crop"
 ).pin_memory()
@@ -42,10 +44,13 @@ img, _ = run_klein_fastest_edit(
 )
 ```
 
-### Decoupled cross-aspect editing (e.g., `1024×1024` input → `576×384` output)
+### Optional: Native-Aspect Output (`output_spec="match_input"`)
 ```python
-plan = prepare_decoupled_for_klein("square_1024.png", output_spec="3:2")  # or (576, 384) or "576x384"
-# ref=464x464 (841 tokens, zero crop!) -> out=576x384 (864 tokens) -> total=1705 tokens (~65 ms)
+# Preserves the input's native aspect ratio in its matched bucket:
+# - 495x619   (4:5)  -> ref=416x528 -> out=416x528 (~64 ms)
+# - 1024x1024 (1:1)  -> ref=464x464 -> out=464x464 (~64 ms)
+# - 1280x720  (16:9) -> ref=624x352 -> out=624x352 (~65 ms)
+plan = prepare_decoupled_for_klein("deadpool.jpg", output_spec="match_input")
 ```
 
 ## 3. Adding a New Resolution Bucket & CUDA Graph Capture Behavior

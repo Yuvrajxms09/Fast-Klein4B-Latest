@@ -17,7 +17,7 @@ spec = [
         "image_key": "deadpool",
         "image_path": "/root/eval_inputs/deadpool_reference.jpg",
         "prompt": "change the red suit to blue",
-        "output_spec": "match_input",  # or "3:2", "1:1", "16:9", "576x384"
+        "output_spec": "576x384",  # default; pass "match_input" to preserve native aspect ratio (416x528)
     },
 ]
 fn = modal.Function.from_name("klein-fastest-65ms", "run_inference")
@@ -65,7 +65,7 @@ python3 -m klein_fastest.pipeline \
   --model-dir /path/to/flux2-klein-4b \
   --cutlass-dir /path/to/cutlass-v4.5.2 \
   --image inputs/deadpool_reference.jpg \
-  --output-size match_input \
+  --output-size 576x384 \
   --prompt "change the red suit to blue" \
   --output klein_fastest_output.png
 ```
@@ -84,10 +84,11 @@ pipe = load_klein_fastest_pipeline(
     cutlass_dir="/path/to/cutlass-v4.5.2",
 )
 
-# Any input resolution -> native aspect ("match_input") OR any target bucket ("3:2", "1:1", "576x384")
+# Any input resolution -> uncropped native ref bucket + 576x384 output by default
+# Pass output_spec="match_input" to preserve the input's native aspect ratio (e.g. 416x528 for 4:5)
 plan = prepare_decoupled_for_klein(
     Image.open("inputs/deadpool_reference.jpg").convert("RGB"),
-    output_spec="match_input",  # or "3:2" to reframe 4:5 -> 576x384 without cropping
+    output_spec="576x384",  # default; or "match_input", "1:1", "16:9", etc.
 )
 prep = pipe.image_processor.preprocess(
     plan.ref_pil,

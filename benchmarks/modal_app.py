@@ -173,7 +173,7 @@ def run_inference(
     run_tag: str = "klein_fastest_verify",
     spec_items: list[dict[str, Any]] | None = None,
     preprocess_mode: str = "decoupled",
-    output_spec: str = "match_input",
+    output_spec: str = "576x384",
 ) -> dict[str, Any]:
     import torch
     from PIL import Image, ImageOps
@@ -450,7 +450,7 @@ def main(
     run_tag: str = "klein_fastest_verify",
     spec_json: str = "",
     preprocess_mode: str = "decoupled",
-    output_spec: str = "match_input",
+    output_spec: str = "576x384",
     decoupled_verify: bool = False,
 ) -> None:
     if spec_json:

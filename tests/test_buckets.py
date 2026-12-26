@@ -13,6 +13,7 @@ if str(REPO_ROOT) not in sys.path:
 from klein_fastest import (  # noqa: E402
     DEFAULT_BUCKET_REGISTRY,
     DEFAULT_BUCKETS,
+    DEFAULT_OUTPUT_SPEC,
     BucketRegistry,
     ResolutionBucket,
     snap_to_stride,
@@ -22,6 +23,7 @@ from klein_fastest import (  # noqa: E402
 
 class TestBucketRegistry(unittest.TestCase):
     def test_default_buckets_valid_and_token_sharing(self) -> None:
+        self.assertEqual(DEFAULT_OUTPUT_SPEC, "576x384")
         self.assertEqual(len(DEFAULT_BUCKETS), 9)
         token_counts = set()
         for b in DEFAULT_BUCKETS:

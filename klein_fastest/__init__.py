@@ -7,6 +7,7 @@ from typing import Any
 from klein_fastest.buckets import (
     DEFAULT_BUCKET_REGISTRY,
     DEFAULT_BUCKETS,
+    DEFAULT_OUTPUT_SPEC,
     BucketRegistry,
     DecoupledResolutionPlan,
     ResolutionBucket,
@@ -19,6 +20,7 @@ __all__ = [
     "BucketRegistry",
     "DEFAULT_BUCKETS",
     "DEFAULT_BUCKET_REGISTRY",
+    "DEFAULT_OUTPUT_SPEC",
     "DecoupledResolutionPlan",
     "ResolutionBucket",
     "build_sm120_extensions",

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 LATENT_STRIDE = 16
 TARGET_BUCKET_AREA = 576 * 384  # 221,184 px (864 latent tokens)
+DEFAULT_OUTPUT_SPEC = "576x384"
 DEFAULT_MAX_SEQUENCE_LENGTH = 256
 SM120_NVFP4_MAX_ROWS = 4096
 
@@ -281,7 +282,7 @@ DEFAULT_BUCKET_REGISTRY = BucketRegistry(DEFAULT_BUCKETS)
 def prepare_decoupled_for_klein(
     image: str | Path | Image.Image,
     *,
-    output_spec: str | tuple[int, int] | ResolutionBucket | None = "match_input",
+    output_spec: str | tuple[int, int] | ResolutionBucket | None = DEFAULT_OUTPUT_SPEC,
     registry: BucketRegistry = DEFAULT_BUCKET_REGISTRY,
     ref_fit: RefFitMode = "cover",
     upscale_method: UpscaleMethod = "lanczos",
@@ -292,8 +293,9 @@ def prepare_decoupled_for_klein(
     1. Loads with exact ComfyUI EXIF orientation & RGB conversion.
     2. Matches the reference image to its closest area-matched aspect-ratio bucket
        (preserving subject framing; never aggressively cropping portraits to landscape).
-    3. Independently resolves and validates the requested output bucket (``"match_input"``,
-       a named bucket like ``"3:2"``, or an explicit ``(W, H)``).
+    3. Independently resolves and validates the requested output bucket — defaults to
+       ``"576x384"`` (3:2); pass ``"match_input"`` to preserve the input's native aspect
+       ratio, a named bucket (``"1:1"``, ``"16:9"``, ``"4:5"``), or an explicit ``(W, H)``.
     """
     from klein_fastest.preprocess import (
         common_upscale_comfy,
