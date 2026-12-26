@@ -1,12 +1,12 @@
 # Fast-Klein4B-Latest
 
-Full-resolution **4-step eager** inference package for **FLUX.2 Klein 4B** image editing on NVIDIA **RTX PRO 6000 Blackwell (`SM120`)** (`compile_graphs=False`, 0 s compile time), with **decoupled aspect-ratio & multi-tier bucketing** (`ref_tier="384p"` by default).
+Full-resolution **4-step eager** inference package for **FLUX.2 Klein 4B** image editing on NVIDIA **RTX PRO 6000 Blackwell (`SM120`)** (`compile_graphs=False`, 0 s compile time), with decoupled aspect-ratio & multi-tier bucketing.
 
-| Output Tier | Example Size (`3:2`) | Default Reference (`ref_tier="384p"`) | Latency (`RTX-PRO-6000`) |
-|---|---|---|---:|
-| **`384p`** *(default)* | `576×384` | `384p` (`576×384`) | **`~65 ms`** |
-| **`480p`** | `720×480` | `384p` (`576×384`) | **`~78 ms`** |
-| **`720p`** | `1088×720` | `384p` (`576×384`) *(or `480p` ref)* | **`~135 ms`** *(`~151 ms`)* |
+| Output Tier | Example Size (`3:2`) | Latency (`RTX-PRO-6000`) |
+|---|---|---:|
+| **`384p`** *(default)* | `576×384` | **`~65 ms`** |
+| **`480p`** | `720×480` | **`~78 ms`** |
+| **`720p`** | `1088×720` | **`~135 ms`** |
 
 *(All numbers are warm-worker, uncached new-prompt end-to-end GPU inference times: text encoding + image encoding + 4-step denoising + VAE decode → in-memory `PIL.Image`. Excludes one-time cold startup, one-time CPU image-upload preprocessing, and PNG save / network transfer.)*
 
@@ -33,15 +33,15 @@ result = fn.remote(run_tag="team_verify", spec_items=spec)
 print(f"Inference time: {result['inference_summary_ms']['mean']:.2f} ms")
 ```
 
-#### Modal CLI (`384p`, `480p`, `720p` — Uses Default `ref_tier="384p"`)
+#### Modal CLI (`384p`, `480p`, `720p`)
 ```bash
 # Default 384p (~65 ms)
 modal run --detach benchmarks/modal_app.py --run-tag bench_384p
 
-# 480p (~78 ms, decoupled 384p reference)
+# 480p (~78 ms)
 modal run --detach benchmarks/modal_app.py --output-tier 480p --output-spec match_input --run-tag bench_480p
 
-# 720p (~135 ms, decoupled 384p reference; add --ref-tier 480p for ~151 ms)
+# 720p (~135 ms)
 modal run --detach benchmarks/modal_app.py --output-tier 720p --output-spec match_input --run-tag bench_720p
 
 # Download output PNGs and benchmark.json
