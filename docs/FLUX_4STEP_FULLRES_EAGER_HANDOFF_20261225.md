@@ -125,12 +125,9 @@ Every item below was implemented, verified on Modal `RTX-PRO-6000`, and pushed i
    - `klein_fast::fused_adaln_to_nvfp4`: two-pass in-register LayerNorm + AdaLN + NVFP4 quant + swizzled E4M3 scales (1 block per row, 192 threads for `dim=3072`).
    - `klein_fast::fused_gated_residual_add`: vectorized `int4` (8×BF16) fused `hidden + gate * attn`.
    - `klein_fast::fused_qwen_swiglu_to_nvfp4`: fused SwiGLU + NVFP4 quant + swizzled E4M3 scales for Qwen3's 27 fused MLP layers.
-3. **Offline 17-Image / 34-Prompt Calibrated Static NVFP4 Activation Scales (`calibrated_static_nvfp4_scales.json`, `cache_dit_klein.py`, `calibrate_static_nvfp4_scales.py`):**
-   - Calibrated across **all 17 diverse images** in `inputs/` × **34 diverse prompts** (**136 full-res `576×384` denoiser passes**) with **`1.15×` safety headroom** (`ap-QKryMtbLmIPfERXwhz3QFc`).
-   - Holdout dynamic-vs-static parity on unseen prompts: `bird_reference.jpg` **27.96 dB PSNR / `0.9967` cosine**; `portrait_reference.jpg` **`0.9702` cosine**.
-   - Auto-loaded in **0 ms** via `load_calibrated_static_nvfp4_scales(...)` from `optimization_reference/klein4B/calibrated_static_nvfp4_scales.json` (and backed up on Modal Volume at `compiled_caches/calibrated_static_nvfp4_scales_v1.json`) with automatic live-calibration fallback if topology changes.
-   - Precomputes `_klein_nvfp4_inv_act_scale` and `_klein_nvfp4_static_output_scale` buffers for both transformer (`89` fused linears) and Qwen3 (`108` fused linears).
-   - Reset `pipe._denoiser_input_buffer`, `_denoiser_image_ids_buffer`, `_denoiser_static_suffix_key`, `_denoiser_static_ids_key` to `None` after any `torch.inference_mode()` calibration to avoid inplace inference-tensor errors.
+3. **Static NVFP4 activation scales (`cache_dit_klein.py`, `progressive_resolution_benchmark.py`):**
+   - Precomputed `_klein_nvfp4_inv_act_scale` and `_klein_nvfp4_static_output_scale` buffers for both transformer (89 linears) and Qwen3 (108 fused linears, with `1.10×` headroom to avoid clipping unseen prompts).
+   - Reset `pipe._denoiser_input_buffer`, `_denoiser_image_ids_buffer`, `_denoiser_static_suffix_key`, `_denoiser_static_ids_key` to `None` after `torch.inference_mode()` calibration to avoid inplace inference-tensor errors.
 4. **Qwen3-4B QKV + Gate/Up NVFP4 weight fusion (`fuse_qwen3_qkv_and_gate_up` in `cache_dit_klein.py`):**
    - Fuses `189 -> 108` NVFP4 GEMMs (`27 × qkv_proj`, `27 × gate_up_proj`), eliminating underutilized small-M GEMMs and cutting Qwen3 from **8.71 ms → 5.95–6.60 ms**.
 5. **Pure `torch.cuda.CUDAGraph` replay wrappers in eager mode (`cache_dit_klein.py`):**

@@ -125,6 +125,7 @@ def load_klein_fastest_pipeline(
         install_qwen_eager_cudagraph,
         install_taef2_eager_cudagraph,
         install_transformer_eager_cudagraph,
+        load_calibrated_static_nvfp4_scales,
         patch_qwen_text_encoder_for_speed,
         prepare_transformer_for_speed,
     )
@@ -178,28 +179,36 @@ def load_klein_fastest_pipeline(
     fuse_qwen3_qkv_and_gate_up(pipe.text_encoder.model)
     build_sm120_extensions(cutlass_dir=Path(cutlass_dir))
 
-    # Calibrate static activation scales (1.05x transformer, 1.10x Qwen3)
-    cal_tensor = torch.zeros((1, 3, 384, 576), dtype=dtype).pin_memory()
+    # Load offline 17-image/34-prompt calibrated static NVFP4 activation scales (1.15x headroom).
+    # Falls back to live calibration only if the JSON file is absent or topology mismatches.
+    static_scales, qwen_scales, _ = load_calibrated_static_nvfp4_scales(
+        pipe.transformer,
+        pipe.text_encoder.model,
+        device="cuda",
+    )
+    if static_scales is None:
+        cal_tensor = torch.zeros((1, 3, 384, 576), dtype=dtype).pin_memory()
 
-    def _cal_tf():
-        pipe._prompt_cache.clear()
-        _run_4step_multistep(pipe, prompt="make the subject dark at night", full_image=cal_tensor)
-
-    raw_tf, _ = calibrate_torchao_nvfp4_activation_scales(pipe.transformer, _cal_tf)
-    static_scales = {k: v * 1.05 for k, v in raw_tf.items()}
-
-    def _cal_qwen():
-        for p in (
-            "make the blue car black",
-            "put the blue car in a night scene",
-            "change the color of the bird to pink",
-            "make him wear black sunglasses",
-        ):
+        def _cal_tf():
             pipe._prompt_cache.clear()
-            pipe.encode_prompt(prompt=p, device="cuda", num_images_per_prompt=1, max_sequence_length=256)
+            _run_4step_multistep(pipe, prompt="make the subject dark at night", full_image=cal_tensor)
 
-    raw_qw, _ = calibrate_torchao_nvfp4_activation_scales(pipe.text_encoder.model, _cal_qwen)
-    qwen_scales = {k: v * 1.10 for k, v in raw_qw.items()}
+        raw_tf, _ = calibrate_torchao_nvfp4_activation_scales(pipe.transformer, _cal_tf)
+        static_scales = {k: v * 1.15 for k, v in raw_tf.items()}
+
+    if qwen_scales is None:
+        def _cal_qwen():
+            for p in (
+                "make the blue car black",
+                "put the blue car in a night scene",
+                "change the color of the bird to pink",
+                "make him wear black sunglasses",
+            ):
+                pipe._prompt_cache.clear()
+                pipe.encode_prompt(prompt=p, device="cuda", num_images_per_prompt=1, max_sequence_length=256)
+
+        raw_qw, _ = calibrate_torchao_nvfp4_activation_scales(pipe.text_encoder.model, _cal_qwen)
+        qwen_scales = {k: v * 1.15 for k, v in raw_qw.items()}
     pipe._prompt_cache.clear()
     pipe._denoiser_input_buffer = None
     pipe._denoiser_image_ids_buffer = None

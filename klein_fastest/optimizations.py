@@ -1165,6 +1165,77 @@ def _make_fused_linear_from_linears(linears: list[torch.nn.Linear]) -> torch.nn.
     return fused
 
 
+def load_calibrated_static_nvfp4_scales(
+    transformer: Any,
+    text_encoder_model: Any | None = None,
+    *,
+    scales_path: str | Path | None = None,
+    device: str | torch.device = "cuda",
+) -> tuple[dict[str, torch.Tensor] | None, dict[str, torch.Tensor] | None, dict[str, Any] | None]:
+    """Load offline 17-image/34-prompt calibrated static NVFP4 activation scales if topology matches."""
+    import math
+    from torchao.prototype.mx_formats.nvfp4_tensor import NVFP4Tensor
+
+    candidates: list[Path] = []
+    if scales_path is not None:
+        candidates.append(Path(scales_path))
+    candidates.append(Path(__file__).resolve().parent / "calibrated_static_nvfp4_scales.json")
+    candidates.append(Path("/mnt/flux2-klein-4b-assets/compiled_caches/calibrated_static_nvfp4_scales_v1.json"))
+
+    chosen = next((p for p in candidates if p.is_file()), None)
+    if chosen is None:
+        return None, None, None
+
+    payload = json.loads(chosen.read_text(encoding="utf-8"))
+    tr_raw = payload.get("transformer_scales") or {}
+    qw_raw = payload.get("qwen3_scales") or {}
+
+    tr_expected = {
+        name
+        for name, mod in transformer.named_modules()
+        if isinstance(mod, torch.nn.Linear) and isinstance(mod.weight, NVFP4Tensor)
+    }
+    if set(tr_raw.keys()) != tr_expected:
+        logger.warning(
+            "offline static NVFP4 transformer scale keys mismatch (%d vs %d); skipping %s",
+            len(tr_raw),
+            len(tr_expected),
+            chosen,
+        )
+        return None, None, None
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in tr_raw.values()):
+        raise RuntimeError(f"invalid non-finite/non-positive transformer scale in {chosen}")
+
+    tr_scales = {
+        k: torch.tensor(float(v), device=device, dtype=torch.float32)
+        for k, v in tr_raw.items()
+    }
+
+    qw_scales = None
+    if text_encoder_model is not None:
+        qw_expected = {
+            name
+            for name, mod in text_encoder_model.named_modules()
+            if isinstance(mod, torch.nn.Linear) and isinstance(mod.weight, NVFP4Tensor)
+        }
+        if set(qw_raw.keys()) == qw_expected and all(
+            isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in qw_raw.values()
+        ):
+            qw_scales = {
+                k: torch.tensor(float(v), device=device, dtype=torch.float32)
+                for k, v in qw_raw.items()
+            }
+
+    report = {
+        "source": str(chosen),
+        "transformer_modules": len(tr_scales),
+        "qwen3_modules": len(qw_scales) if qw_scales is not None else 0,
+        "calibration_summary": payload.get("calibration_summary"),
+    }
+    print(f"loaded_offline_static_nvfp4_scales={json.dumps(report, sort_keys=True)}")
+    return tr_scales, qw_scales, report
+
+
 def calibrate_torchao_nvfp4_activation_scales(
     transformer: Any,
     calibration_fn: Callable[[], None],
