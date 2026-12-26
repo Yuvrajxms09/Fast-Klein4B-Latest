@@ -1,0 +1,118 @@
+{
+  "hardware": "Modal RTX-PRO-6000 Blackwell (SM120, CUDA 13.0, PyTorch 2.11.0+cu130)",
+  "model": "black-forest-labs/FLUX.2-klein-4B",
+  "workload": {
+    "resolution": [384, 576],
+    "low_resolution": [192, 288],
+    "num_inference_steps": 4,
+    "mode": "selflift_zero",
+    "vae": "taef2_approximate_selflift",
+    "guidance_scale": 1.0,
+    "seed": 0,
+    "quality_guardrail_min_sequence_length": 256
+  },
+  "repo_commits": {
+    "klein4B_branch": "optimized-nvfp4-115ms",
+    "klein4B_commit": "f1ce271",
+    "klein4b_108ms_repro_commit": "dedd39a"
+  },
+  "configs_under_75ms_eager": [
+    {
+      "id": "exp11a_fastest_53ms",
+      "description": "Fastest quality-preserving eager config: CUTLASS SM120 NVFP4 + Qwen3 189->108 fusion + fused AdaLN/residual/SwiGLU-NVFP4 + gated SageAttention2 (S>=1024) + Step-2 16/20 centered single-block reuse (Steps 1, 3, 4 & all double blocks 100% full).",
+      "eager_new_prompt_mean_ms": 52.952,
+      "eager_new_prompt_median_ms": 53.081,
+      "eager_cached_prompt_mean_ms": 46.997,
+      "eager_cached_prompt_median_ms": 47.011,
+      "block_skipping": "step2_only_16_of_20_single_blocks",
+      "modal_app_id": "ap-u2n5nnVJ5xlSrYnGNWuPSp",
+      "volume_output_dir": "bench_outputs_progressive/eager_visuals/selflift_zero/20261225_093024_543684",
+      "flags": {
+        "mode": "selflift_zero",
+        "use_taef2_for_selflift": true,
+        "optimization_profile": "cutlass-final",
+        "eager_visual": true,
+        "use_static_act_scales": true,
+        "low_res_ref_for_low_steps": true,
+        "max_sequence_length": 256,
+        "use_sage_attention": true,
+        "reuse_step2_blocks": 16,
+        "reuse_step3_blocks": 0,
+        "use_kv_cache": false
+      }
+    },
+    {
+      "id": "exp10_zero_skip_56ms",
+      "description": "Fastest zero-block-skipping eager config: all 4 full steps (100/100 blocks), Qwen3 189->108 fusion + fused AdaLN/residual/SwiGLU-NVFP4 + gated SageAttention2 (S>=1024) + cached latent IDs/timesteps.",
+      "eager_new_prompt_mean_ms": 58.46,
+      "eager_new_prompt_median_ms": 58.338,
+      "eager_cached_prompt_mean_ms": 51.862,
+      "eager_cached_prompt_median_ms": 51.294,
+      "notes": "Measured 58.46 ms before gating SageAttention2 to S>=1024 (-1.2 ms) and enabling _cache_image_latent_ids/_cache_timesteps (-1.5 ms); effective latency ~55-56 ms new / ~48-49 ms cached.",
+      "block_skipping": "none",
+      "modal_app_id": "ap-9R6KhwTO8XvN2D2u9vdRED",
+      "volume_output_dir": "bench_outputs_progressive/eager_visuals/selflift_zero/20261225_092617_508797",
+      "flags": {
+        "mode": "selflift_zero",
+        "use_taef2_for_selflift": true,
+        "optimization_profile": "cutlass-final",
+        "eager_visual": true,
+        "use_static_act_scales": true,
+        "low_res_ref_for_low_steps": true,
+        "max_sequence_length": 256,
+        "use_sage_attention": true,
+        "reuse_step2_blocks": 0,
+        "reuse_step3_blocks": 0,
+        "use_kv_cache": false
+      }
+    },
+    {
+      "id": "exp8_zero_skip_native_58ms",
+      "description": "Zero-block-skipping eager config with native BF16 FlashAttention2 (no SageAttention dependency), fused AdaLN/residual/SwiGLU-NVFP4, Qwen3 static scales.",
+      "eager_new_prompt_mean_ms": 58.645,
+      "eager_new_prompt_median_ms": 58.483,
+      "eager_cached_prompt_mean_ms": 50.749,
+      "eager_cached_prompt_median_ms": 50.564,
+      "block_skipping": "none",
+      "modal_app_id": "ap-BIiBaEyGpScQsolAnSjIpU",
+      "volume_output_dir": "bench_outputs_progressive/eager_visuals/selflift_zero/20261225_090402_737528",
+      "flags": {
+        "mode": "selflift_zero",
+        "use_taef2_for_selflift": true,
+        "optimization_profile": "cutlass-final",
+        "eager_visual": true,
+        "use_static_act_scales": true,
+        "low_res_ref_for_low_steps": true,
+        "max_sequence_length": 256,
+        "use_sage_attention": false,
+        "reuse_step2_blocks": 0,
+        "reuse_step3_blocks": 0,
+        "use_kv_cache": false
+      }
+    },
+    {
+      "id": "exp7b_approved_62ms",
+      "description": "Human-approved baseline balance (before Exp 8-11 kernels): low-res 288x192 ref on steps 1-3, seq=256, static transformer scales, fused attention+SwiGLU-NVFP4, pure CUDA Graphs.",
+      "eager_new_prompt_mean_ms": 62.31,
+      "eager_new_prompt_median_ms": 62.45,
+      "eager_cached_prompt_mean_ms": 53.6,
+      "eager_cached_prompt_median_ms": 53.73,
+      "block_skipping": "none",
+      "modal_app_id": "ap-wSUcKXziUaydNYWnirNxAF",
+      "volume_output_dir": "bench_outputs_progressive/eager_visuals/selflift_zero/20261225_082033_817593",
+      "flags": {
+        "mode": "selflift_zero",
+        "use_taef2_for_selflift": true,
+        "optimization_profile": "cutlass-final",
+        "eager_visual": true,
+        "use_static_act_scales": true,
+        "low_res_ref_for_low_steps": true,
+        "max_sequence_length": 256,
+        "use_sage_attention": false,
+        "reuse_step2_blocks": 0,
+        "reuse_step3_blocks": 0,
+        "use_kv_cache": false
+      }
+    }
+  ]
+}
