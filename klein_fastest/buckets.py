@@ -1,4 +1,4 @@
-"""Decoupled aspect-ratio resolution bucketing for FLUX.2 Klein 4B (~64 ms).
+"""Decoupled aspect-ratio resolution bucketing for FLUX.2 Klein 4B (~65 ms).
 
 FLUX.2 Klein uses 4D RoPE with separate sequence planes for target output latents
 (plane t=0) and reference image latents (plane t=10). Because the two token grids
@@ -6,15 +6,9 @@ are concatenated along the sequence dimension rather than channel-wise, the
 reference image and output canvas do NOT need to share the same resolution or
 aspect ratio.
 
-This module provides an extensible, data-driven ``BucketRegistry`` of 9 popular
-area-matched aspect-ratio buckets (~221,184 px ~= 850-864 tokens each):
-
-- Every bucket keeps total image tokens in [1682, 1728] (~63-65 ms eager).
-- All 9 buckets share only 4 unique token counts (841, 850, 858, 864), so
-  orientation pairs (e.g. 3:2 / 2:3, 4:5 / 5:4, 16:9 / 9:16) share the same
-  transformer CUDA graphs while updating their 2D RoPE layout tag.
-- Adding a new bucket in the future is a single ``registry.register(...)`` call
-  (or adding an entry to ``DEFAULT_BUCKETS``).
+This module is pure Python stdlib at import time (PIL/PyTorch are imported lazily
+only inside ``prepare_decoupled_for_klein``), so API gateways and lightweight CPU
+services can validate and plan buckets without loading PyTorch.
 """
 
 from __future__ import annotations
@@ -22,19 +16,25 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Literal
+from typing import TYPE_CHECKING, Iterable, Literal
 
-from PIL import Image
-
-from klein_fastest.preprocess import (
-    UpscaleMethod,
-    common_upscale_comfy,
-    load_image_comfy,
-    tensor_to_pil_comfy,
-)
+if TYPE_CHECKING:
+    from PIL import Image
+    from klein_fastest.preprocess import UpscaleMethod
 
 LATENT_STRIDE = 16
+TARGET_BUCKET_AREA = 576 * 384  # 221,184 px (864 latent tokens)
+DEFAULT_MAX_SEQUENCE_LENGTH = 256
+SM120_NVFP4_MAX_ROWS = 4096
+
 RefFitMode = Literal["cover", "stretch"]
+
+
+def snap_to_stride(value: int, stride: int = LATENT_STRIDE) -> int:
+    """Snap a positive pixel dimension to the nearest positive multiple of ``stride``."""
+    if value <= 0:
+        raise ValueError(f"Dimension must be positive, got {value}")
+    return max(stride, round(value / stride) * stride)
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,9 @@ class ResolutionBucket:
 
     def __post_init__(self) -> None:
         if self.width <= 0 or self.height <= 0:
-            raise ValueError(f"Bucket {self.name!r} dimensions must be positive, got {self.width}x{self.height}")
+            raise ValueError(
+                f"Bucket {self.name!r} dimensions must be positive, got {self.width}x{self.height}"
+            )
         if self.width % LATENT_STRIDE != 0 or self.height % LATENT_STRIDE != 0:
             raise ValueError(
                 f"Bucket {self.name!r} dimensions must be multiples of {LATENT_STRIDE}, "
@@ -98,6 +100,25 @@ DEFAULT_BUCKETS: tuple[ResolutionBucket, ...] = (
     ResolutionBucket("2:3", 384, 576),   # ar=0.667, 864 tokens (DSLR portrait / poster)
     ResolutionBucket("9:16", 352, 624),  # ar=0.564, 858 tokens (vertical mobile / Reels / Shorts)
 )
+
+
+def validate_bucket_pair(
+    ref_bucket: ResolutionBucket,
+    out_bucket: ResolutionBucket,
+    *,
+    text_seq_len: int = DEFAULT_MAX_SEQUENCE_LENGTH,
+    max_rows: int = SM120_NVFP4_MAX_ROWS,
+) -> int:
+    """Validate that ``text_seq_len + out_tokens + ref_tokens <= max_rows`` and return total rows."""
+    total_rows = int(text_seq_len) + out_bucket.num_tokens + ref_bucket.num_tokens
+    if total_rows > max_rows:
+        raise ValueError(
+            f"Combined sequence length {total_rows} "
+            f"(text={text_seq_len} + out={out_bucket.num_tokens} [{out_bucket.width}x{out_bucket.height}] "
+            f"+ ref={ref_bucket.num_tokens} [{ref_bucket.width}x{ref_bucket.height}]) "
+            f"exceeds SM120 NVFP4 max_rows={max_rows}."
+        )
+    return total_rows
 
 
 @dataclass(frozen=True)
@@ -168,7 +189,9 @@ class BucketRegistry:
 
     def add(self, bucket: ResolutionBucket, *, overwrite: bool = False) -> ResolutionBucket:
         if not overwrite and bucket.name in self._buckets:
-            raise ValueError(f"Bucket {bucket.name!r} is already registered (pass overwrite=True to replace)")
+            raise ValueError(
+                f"Bucket {bucket.name!r} is already registered (pass overwrite=True to replace)"
+            )
         self._buckets[bucket.name] = bucket
         return bucket
 
@@ -205,7 +228,7 @@ class BucketRegistry:
         src_ar = width / height
         return min(
             self._buckets.values(),
-            key=lambda b: (abs(math.log(src_ar / b.aspect_ratio)), abs(b.area - 221184)),
+            key=lambda b: (abs(math.log(src_ar / b.aspect_ratio)), abs(b.area - TARGET_BUCKET_AREA)),
         )
 
     def resolve_output(
@@ -244,8 +267,8 @@ class BucketRegistry:
         raise TypeError(f"Unsupported output_spec: {output_spec!r}")
 
     def _from_wh(self, width: int, height: int) -> ResolutionBucket:
-        snapped_w = max(LATENT_STRIDE, round(width / LATENT_STRIDE) * LATENT_STRIDE)
-        snapped_h = max(LATENT_STRIDE, round(height / LATENT_STRIDE) * LATENT_STRIDE)
+        snapped_w = snap_to_stride(width)
+        snapped_h = snap_to_stride(height)
         for b in self._buckets.values():
             if b.width == snapped_w and b.height == snapped_h:
                 return b
@@ -262,21 +285,29 @@ def prepare_decoupled_for_klein(
     registry: BucketRegistry = DEFAULT_BUCKET_REGISTRY,
     ref_fit: RefFitMode = "cover",
     upscale_method: UpscaleMethod = "lanczos",
+    max_rows: int = SM120_NVFP4_MAX_ROWS,
 ) -> DecoupledResolutionPlan:
     """Prepare any arbitrary-resolution image using decoupled aspect-ratio bucketing.
 
     1. Loads with exact ComfyUI EXIF orientation & RGB conversion.
     2. Matches the reference image to its closest area-matched aspect-ratio bucket
        (preserving subject framing; never aggressively cropping portraits to landscape).
-    3. Independently resolves the requested output bucket (either ``"match_input"``
-       for native-aspect editing, a named bucket like ``"3:2"``, or an explicit ``(W, H)``).
+    3. Independently resolves and validates the requested output bucket (``"match_input"``,
+       a named bucket like ``"3:2"``, or an explicit ``(W, H)``).
     """
+    from klein_fastest.preprocess import (
+        common_upscale_comfy,
+        load_image_comfy,
+        tensor_to_pil_comfy,
+    )
+
     tensor = load_image_comfy(image)  # [1, H, W, 3] float32 [0, 1]
     orig_h = int(tensor.shape[1])
     orig_w = int(tensor.shape[2])
 
     ref_bucket = registry.match_aspect_ratio(orig_w, orig_h)
     out_bucket = registry.resolve_output(output_spec, ref_bucket=ref_bucket)
+    validate_bucket_pair(ref_bucket, out_bucket, max_rows=max_rows)
 
     crop_mode = "center" if ref_fit == "cover" else "disabled"
     samples = tensor.movedim(-1, 1)  # [1, 3, H, W]

@@ -2998,6 +2998,7 @@ def install_transformer_eager_cudagraph(transformer: Any) -> None:
             reuse_mode,
             kv_cache_mode,
             int(num_ref_tokens),
+            rotary_embeddings is not None,
         )
         entry = cache.get(key)
         if entry is None:

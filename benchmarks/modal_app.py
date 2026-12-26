@@ -90,7 +90,7 @@ def _default_spec() -> list[dict[str, str]]:
     return items
 
 
-def _decoupled_verify_spec() -> list[dict[str, str]]:
+def _decoupled_verify_spec() -> list[dict[str, Any]]:
     """Comprehensive multi-aspect + decoupled cross-aspect verification suite."""
     return [
         # 1. Baseline 3:2 -> match_input (3:2 576x384)
@@ -140,7 +140,7 @@ def _decoupled_verify_spec() -> list[dict[str, str]]:
         {
             "image_key": "square1024_to_3x2",
             "image_path": "/root/eval_inputs/deadpool_reference.jpg",
-            "synthetic_square_1024": "true",
+            "resize_input": [1024, 1024],
             "prompt": "make it night time in the image",
             "output_spec": "3:2",
         },
@@ -148,7 +148,7 @@ def _decoupled_verify_spec() -> list[dict[str, str]]:
         {
             "image_key": "square1024_match",
             "image_path": "/root/eval_inputs/portrait_reference.jpg",
-            "synthetic_square_1024": "true",
+            "resize_input": [1024, 1024],
             "prompt": "make him bald",
             "output_spec": "match_input",
         },
@@ -171,7 +171,7 @@ def _decoupled_verify_spec() -> list[dict[str, str]]:
 )
 def run_inference(
     run_tag: str = "klein_fastest_verify",
-    spec_items: list[dict[str, str]] | None = None,
+    spec_items: list[dict[str, Any]] | None = None,
     preprocess_mode: str = "decoupled",
     output_spec: str = "match_input",
 ) -> dict[str, Any]:
@@ -247,8 +247,9 @@ def run_inference(
         if cache_key in prepared_entries:
             continue
         raw_pil = Image.open(item["image_path"]).convert("RGB")
-        if item.get("synthetic_square_1024") == "true":
-            raw_pil = ImageOps.fit(raw_pil, (1024, 1024), method=Image.Resampling.LANCZOS)
+        if "resize_input" in item:
+            rw, rh = item["resize_input"]
+            raw_pil = ImageOps.fit(raw_pil, (int(rw), int(rh)), method=Image.Resampling.LANCZOS)
         if preprocess_mode == "decoupled":
             plan = prepare_decoupled_for_klein(raw_pil, output_spec=item_out_spec, upscale_method="lanczos")
             pil_img = plan.ref_pil

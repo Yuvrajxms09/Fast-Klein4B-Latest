@@ -991,15 +991,16 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
         dtype = self.transformer.dtype
         device = latents.device
 
-        latent_model_input = getattr(self, "_denoiser_input_buffer", None)
+        buffers = getattr(self, "_denoiser_input_buffers", None)
+        if buffers is None:
+            buffers = {}
+            self._denoiser_input_buffers = buffers
         buffer_shape = (batch, total_seq, channels)
-        if (
-            latent_model_input is None
-            or latent_model_input.shape != buffer_shape
-            or latent_model_input.device != device
-            or latent_model_input.dtype != dtype
-        ):
+        buf_key = (buffer_shape, dtype, device)
+        latent_model_input = buffers.get(buf_key)
+        if latent_model_input is None:
             latent_model_input = torch.empty(buffer_shape, device=device, dtype=dtype)
+            buffers[buf_key] = latent_model_input
             self._denoiser_input_buffer = latent_model_input
             logger.info(
                 "allocated persistent denoiser input buffer shape=%s dtype=%s device=%s",
@@ -1039,15 +1040,16 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
         batch: int,
         total_seq: int,
     ) -> torch.Tensor:
-        latent_image_ids = getattr(self, "_denoiser_image_ids_buffer", None)
+        id_buffers = getattr(self, "_denoiser_image_ids_buffers", None)
+        if id_buffers is None:
+            id_buffers = {}
+            self._denoiser_image_ids_buffers = id_buffers
         id_shape = (batch, total_seq, latent_ids.shape[-1])
-        if (
-            latent_image_ids is None
-            or latent_image_ids.shape != id_shape
-            or latent_image_ids.device != latent_ids.device
-            or latent_image_ids.dtype != latent_ids.dtype
-        ):
+        id_key = (id_shape, latent_ids.dtype, latent_ids.device)
+        latent_image_ids = id_buffers.get(id_key)
+        if latent_image_ids is None:
             latent_image_ids = torch.empty(id_shape, device=latent_ids.device, dtype=latent_ids.dtype)
+            id_buffers[id_key] = latent_image_ids
             self._denoiser_image_ids_buffer = latent_image_ids
             logger.info(
                 "allocated persistent denoiser ID buffer shape=%s dtype=%s device=%s",
