@@ -2905,11 +2905,43 @@ def install_qwen_eager_cudagraph(text_encoder: Any) -> None:
 
 
 def install_transformer_eager_cudagraph(transformer: Any) -> None:
-    """Install a pure-CUDA-Graph replay wrapper for eager Flux2 transformer (no torch.compile)."""
+    """Install a pure-CUDA-Graph replay wrapper for eager Flux2 transformer (no torch.compile).
+
+    Supports decoupled multi-aspect bucketing:
+    - Graphs are keyed by tensor shapes + reuse_mode so orientation pairs with the same
+      total token count (e.g. 576x384 and 384x576, both 1728 image tokens) share one graph.
+    - When ``transformer._klein_layout_tag`` changes on a shared graph, ``static_img_ids``
+      and ``static_rope`` are refreshed in-place before replay (< 2 us) so 2D RoPE is
+      always exact for every spatial layout.
+    """
     orig_forward = transformer.forward
     transformer._klein_orig_forward = orig_forward
-    cache: dict[tuple[tuple[int, ...], tuple[int, ...]], dict[str, Any]] = {}
+    cache: dict[tuple[Any, ...], dict[str, Any]] = {}
     disabled = {"flag": False}
+    stats: dict[str, Any] = {
+        "captures": 0,
+        "replays": 0,
+        "layout_switches": 0,
+        "captured_keys": [],
+    }
+    transformer._klein_cudagraph_cache = cache
+    transformer._klein_cudagraph_stats = stats
+
+    def _clone_nested(obj: Any) -> Any:
+        if isinstance(obj, torch.Tensor):
+            return obj.clone()
+        if isinstance(obj, tuple):
+            return tuple(_clone_nested(x) for x in obj)
+        if isinstance(obj, list):
+            return [_clone_nested(x) for x in obj]
+        return obj
+
+    def _copy_nested(dst: Any, src: Any) -> None:
+        if isinstance(dst, torch.Tensor):
+            dst.copy_(src)
+        elif isinstance(dst, (tuple, list)):
+            for d_item, s_item in zip(dst, src):
+                _copy_nested(d_item, s_item)
 
     def _cg_transformer_forward(
         hidden_states: torch.Tensor,
@@ -2959,6 +2991,7 @@ def install_transformer_eager_cudagraph(transformer: Any) -> None:
             return orig_forward(**call_kwargs)
 
         reuse_mode = getattr(transformer, "_klein_reuse_mode", "full")
+        layout_tag = getattr(transformer, "_klein_layout_tag", None)
         key = (
             tuple(hidden_states.shape),
             tuple(encoder_hidden_states.shape),
@@ -2974,11 +3007,7 @@ def install_transformer_eager_cudagraph(transformer: Any) -> None:
             static_enc = encoder_hidden_states.clone()
             static_txt_ids = txt_ids.clone()
             static_img_ids = img_ids.clone()
-            static_rope = (
-                tuple(t.clone() for t in rotary_embeddings)
-                if rotary_embeddings is not None
-                else None
-            )
+            static_rope = _clone_nested(rotary_embeddings) if rotary_embeddings is not None else None
 
             def _call_static():
                 call_kwargs = dict(
@@ -3022,11 +3051,14 @@ def install_transformer_eager_cudagraph(transformer: Any) -> None:
                     "static_txt_ids": static_txt_ids,
                     "static_img_ids": static_img_ids,
                     "static_rope": static_rope,
+                    "last_layout_tag": layout_tag,
                     "static_out": static_out,
                     "static_kv_out": static_kv_out,
                 }
                 cache[key] = entry
-                print(f"transformer_eager_cudagraph=captured shape={key}")
+                stats["captures"] += 1
+                stats["captured_keys"].append(str(key))
+                print(f"transformer_eager_cudagraph=captured shape={key} layout={layout_tag}")
                 return (static_out, static_kv_out) if static_kv_out is not None else (static_out,)
             except Exception as exc:
                 logger.warning("Transformer eager CUDA graph capture failed; falling back to eager: %s", exc)
@@ -3036,7 +3068,14 @@ def install_transformer_eager_cudagraph(transformer: Any) -> None:
         entry["static_hidden"].copy_(hidden_states)
         entry["static_timestep"].copy_(timestep)
         entry["static_enc"].copy_(encoder_hidden_states)
+        if layout_tag is None or entry["last_layout_tag"] != layout_tag:
+            entry["static_img_ids"].copy_(img_ids)
+            if entry["static_rope"] is not None and rotary_embeddings is not None:
+                _copy_nested(entry["static_rope"], rotary_embeddings)
+            entry["last_layout_tag"] = layout_tag
+            stats["layout_switches"] += 1
         entry["graph"].replay()
+        stats["replays"] += 1
         if entry["static_kv_out"] is not None:
             return (entry["static_out"], entry["static_kv_out"])
         return (entry["static_out"],)

@@ -248,40 +248,113 @@ def load_klein_fastest_pipeline(
     return pipe
 
 
+def warmup_bucket_pairs(
+    pipe,
+    pairs: list[tuple[tuple[int, int], tuple[int, int]]] | None = None,
+) -> dict[str, object]:
+    """Pre-capture CUDA graphs for a list of ((ref_w, ref_h), (out_w, out_h)) pairs.
+
+    If ``pairs`` is omitted, pre-warms all 9 matched buckets in ``DEFAULT_BUCKETS``.
+    Because orientation pairs share the same total token count, this captures only
+    4 unique transformer graph sets while covering all 9 aspect ratios.
+    """
+    import torch
+    from klein_fastest.buckets import DEFAULT_BUCKETS
+    from klein_fastest.step_reuse import _run_4step_multistep
+
+    if pairs is None:
+        pairs = [((b.width, b.height), (b.width, b.height)) for b in DEFAULT_BUCKETS]
+
+    for idx, ((ref_w, ref_h), (out_w, out_h)) in enumerate(pairs):
+        dummy = torch.zeros((1, 3, ref_h, ref_w), dtype=pipe.vae.dtype).pin_memory()
+        pipe._prompt_cache.clear()
+        _run_4step_multistep(
+            pipe,
+            prompt=f"warmup bucket {idx}",
+            full_image=dummy,
+            output_height=out_h,
+            output_width=out_w,
+        )
+    torch.cuda.synchronize()
+    stats = getattr(pipe.transformer, "_klein_cudagraph_stats", {})
+    return {
+        "warmed_pairs": len(pairs),
+        "transformer_graphs_cached": len(getattr(pipe.transformer, "_klein_cudagraph_cache", {})),
+        "rope_cache_entries": len(getattr(pipe, "_rotary_embeddings_cache", {})),
+        "cudagraph_stats": dict(stats) if isinstance(stats, dict) else {},
+    }
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Klein Fastest (~65 ms) FLUX.2 Klein 4B (576x384, 4-step eager)")
+    parser = argparse.ArgumentParser(description="Run Klein Fastest (~65 ms) FLUX.2 Klein 4B (4-step eager)")
     parser.add_argument("--model-dir", required=True, help="Local path to flux2-klein-4b model directory")
     parser.add_argument("--image", default=str(REPO_ROOT / "inputs" / "blue_car_resize.jpeg"))
     parser.add_argument("--prompt", default="make the blue car black")
     parser.add_argument("--output", default="klein_fastest_output.png")
     parser.add_argument("--cutlass-dir", default="/root/cutlass", help="Path to CUTLASS v4.5.2 checkout")
+    parser.add_argument(
+        "--preprocess-mode",
+        choices=("decoupled", "center_crop"),
+        default="decoupled",
+        help="decoupled: aspect-matched reference + independent output size; center_crop: legacy 576x384 crop",
+    )
+    parser.add_argument(
+        "--output-size",
+        default="match_input",
+        help="Target output bucket ('match_input', '3:2', '1:1', '16:9', '4:5', '2:3', or 'WxH' like '576x384')",
+    )
     parser.add_argument("--warmup", type=int, default=3)
     args = parser.parse_args()
 
     import torch
     from PIL import Image
+    from klein_fastest.buckets import prepare_decoupled_for_klein
     from klein_fastest.preprocess import prepare_pil_for_klein
     from klein_fastest.step_reuse import _run_4step_multistep
 
     pipe = load_klein_fastest_pipeline(model_dir=args.model_dir, cutlass_dir=args.cutlass_dir)
     raw_pil = Image.open(args.image).convert("RGB")
-    pil_img = prepare_pil_for_klein(raw_pil, width=576, height=384, mode="center_crop", upscale_method="lanczos")
-    prep = pipe.image_processor.preprocess(pil_img, height=384, width=576, resize_mode="crop")
+    if args.preprocess_mode == "decoupled":
+        plan = prepare_decoupled_for_klein(raw_pil, output_spec=args.output_size)
+        pil_img = plan.ref_pil
+        ref_h, ref_w = plan.ref_bucket.hw
+        out_h, out_w = plan.out_bucket.hw
+    else:
+        pil_img = prepare_pil_for_klein(raw_pil, width=576, height=384, mode="center_crop", upscale_method="lanczos")
+        ref_h, ref_w = 384, 576
+        out_h, out_w = 384, 576
+
+    prep = pipe.image_processor.preprocess(pil_img, height=ref_h, width=ref_w, resize_mode="crop")
     if prep.device.type == "cpu" and not prep.is_pinned():
         prep = prep.pin_memory()
 
     for w in range(args.warmup):
         pipe._prompt_cache.clear()
-        _run_4step_multistep(pipe, prompt=f"warmup prompt {w}", full_image=prep)
+        _run_4step_multistep(
+            pipe,
+            prompt=f"warmup prompt {w}",
+            full_image=prep,
+            output_height=out_h,
+            output_width=out_w,
+        )
 
     pipe._prompt_cache.clear()
     torch.cuda.synchronize()
     t0 = time.perf_counter()
-    img, _ = _run_4step_multistep(pipe, prompt=args.prompt, full_image=prep)
+    img, _ = _run_4step_multistep(
+        pipe,
+        prompt=args.prompt,
+        full_image=prep,
+        output_height=out_h,
+        output_width=out_w,
+    )
     torch.cuda.synchronize()
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     img.save(args.output)
-    print(f"Klein Fastest inference time: {elapsed_ms:.2f} ms -> {args.output}")
+    print(
+        f"Klein Fastest inference time: {elapsed_ms:.2f} ms "
+        f"(ref={ref_w}x{ref_h}, out={out_w}x{out_h}) -> {args.output}"
+    )
 
 
 if __name__ == "__main__":

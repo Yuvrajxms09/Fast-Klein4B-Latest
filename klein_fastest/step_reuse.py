@@ -41,6 +41,7 @@ def _denoise_one(
     prompt_embeds: torch.Tensor,
     text_ids: torch.Tensor,
     timestep: torch.Tensor,
+    layout_tag: tuple[int, int, int, int] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     latent_model_input, combined_ids = pipe._prepare_denoiser_inputs(
         latents=latents,
@@ -58,7 +59,9 @@ def _denoise_one(
         img_ids=combined_ids,
         joint_attention_kwargs=getattr(pipe, "_attention_kwargs", None),
         context="cond",
-        rotary_embeddings=pipe._get_rotary_embeddings_cached(combined_ids, text_ids),
+        rotary_embeddings=pipe._get_rotary_embeddings_cached(
+            combined_ids, text_ids, cache_tag=layout_tag
+        ),
     )
     return noise_pred[:, : latents.size(1)], combined_ids
 
@@ -342,24 +345,23 @@ def _install_multistep_reuse(transformer: Any, *, s2_skip: int, s4_skip: int) ->
         "s3_d_rng": s3_d_rng,
         "s3_s_rng": s3_s_rng,
         "h_in_s1": None,
-        "delta_s1_for_s2": None,
         "dbl_enc_in": None,
         "dbl_img_in": None,
-        "delta_dbl_enc": None,
-        "delta_dbl_img": None,
         "h_in_s2_full": None,
-        "delta_s2_for_s3": None,
         "h_in_s2_sub": None,
-        "delta_s2_for_s4": None,
+        # Shape-keyed persistent delta buffers so switching across multi-aspect
+        # buckets NEVER frees or overwrites a buffer owned by another CUDA graph.
+        "buffers": {},
     }
     transformer._klein_reuse_state = state
     transformer._klein_reuse_mode = "step1"
 
     def _buf(key: str, ref: torch.Tensor) -> torch.Tensor:
-        b = state[key]
-        if b is None or b.shape != ref.shape or b.dtype != ref.dtype or b.device != ref.device:
+        bkey = (key, tuple(ref.shape), ref.dtype, ref.device)
+        b = state["buffers"].get(bkey)
+        if b is None:
             b = torch.empty_like(ref)
-            state[key] = b
+            state["buffers"][bkey] = b
         return b
 
     for idx in range(s3_d_rng[0], s3_d_rng[1]):
@@ -373,8 +375,8 @@ def _install_multistep_reuse(transformer: Any, *, s2_skip: int, s4_skip: int) ->
                 if mode == "step3":
                     if b_idx == s3_d_rng[0]:
                         return (
-                            encoder_hidden_states + state["delta_dbl_enc"],
-                            hidden_states + state["delta_dbl_img"],
+                            encoder_hidden_states + _buf("delta_dbl_enc", encoder_hidden_states),
+                            hidden_states + _buf("delta_dbl_img", hidden_states),
                         )
                     return encoder_hidden_states, hidden_states
                 if mode == "step2" and b_idx == s3_d_rng[0]:
@@ -407,7 +409,7 @@ def _install_multistep_reuse(transformer: Any, *, s2_skip: int, s4_skip: int) ->
 
                 if mode == "step3":
                     if b_idx == s3_s_rng[0]:
-                        return hidden_states + state["delta_s2_for_s3"]
+                        return hidden_states + _buf("delta_s2_for_s3", hidden_states)
                     return hidden_states
 
                 if mode == "step2":
@@ -416,7 +418,11 @@ def _install_multistep_reuse(transformer: Any, *, s2_skip: int, s4_skip: int) ->
                     if s4_rng is not None and b_idx == s4_rng[0]:
                         state["h_in_s2_sub"] = hidden_states
                     if s2_rng is not None and s2_rng[0] <= b_idx < s2_rng[1]:
-                        out = (hidden_states + state["delta_s1_for_s2"]) if b_idx == s2_rng[0] else hidden_states
+                        out = (
+                            (hidden_states + _buf("delta_s1_for_s2", hidden_states))
+                            if b_idx == s2_rng[0]
+                            else hidden_states
+                        )
                         if s4_rng is not None and b_idx == s4_rng[1] - 1:
                             _buf("delta_s2_for_s4", out).copy_(out - state["h_in_s2_sub"])
                         if b_idx == s3_s_rng[1] - 1:
@@ -425,7 +431,7 @@ def _install_multistep_reuse(transformer: Any, *, s2_skip: int, s4_skip: int) ->
 
                 if mode == "step4" and s4_rng is not None and s4_rng[0] <= b_idx < s4_rng[1]:
                     if b_idx == s4_rng[0]:
-                        return hidden_states + state["delta_s2_for_s4"]
+                        return hidden_states + _buf("delta_s2_for_s4", hidden_states)
                     return hidden_states
 
                 if mode == "step1" and s2_rng is not None and b_idx == s2_rng[0]:
@@ -456,10 +462,32 @@ def _install_multistep_reuse(transformer: Any, *, s2_skip: int, s4_skip: int) ->
     return {"s2_rng": s2_rng, "s4_rng": s4_rng, "s3_d_rng": s3_d_rng, "s3_s_rng": s3_s_rng}
 
 
-def _run_4step_multistep(pipe: Any, *, prompt: str, full_image: Any, stage_timings: dict | None = None):
+def _run_4step_multistep(
+    pipe: Any,
+    *,
+    prompt: str,
+    full_image: Any,
+    output_height: int | None = None,
+    output_width: int | None = None,
+    seed: int = 0,
+    stage_timings: dict | None = None,
+    trace_info: dict | None = None,
+):
     from PIL import Image
 
-    height, width = 384, 576
+    ref_h, ref_w = int(full_image.shape[-2]), int(full_image.shape[-1])
+    height = ref_h if output_height is None else int(output_height)
+    width = ref_w if output_width is None else int(output_width)
+    stride = pipe.vae_scale_factor * 2
+    if ref_h % stride != 0 or ref_w % stride != 0:
+        raise ValueError(f"Reference image shape {(ref_h, ref_w)} must be divisible by {stride}")
+    if height % stride != 0 or width % stride != 0:
+        raise ValueError(f"Output shape {(height, width)} must be divisible by {stride}")
+
+    gh_out, gw_out = height // stride, width // stride
+    gh_ref, gw_ref = ref_h // stride, ref_w // stride
+    layout_tag = (gh_out, gw_out, gh_ref, gw_ref)
+
     device = pipe._execution_device
     _ev = []
 
@@ -469,13 +497,16 @@ def _run_4step_multistep(pipe: Any, *, prompt: str, full_image: Any, stage_timin
             e.record()
             _ev.append((lbl, e))
 
+    cg_stats = getattr(pipe.transformer, "_klein_cudagraph_stats", None)
+    cg_before = dict(cg_stats) if isinstance(cg_stats, dict) else None
+
     with torch.no_grad():
         _mark("start")
         pipe._guidance_scale = 1.0
         pipe._attention_kwargs = None
         pipe._current_timestep = None
         pipe._interrupt = False
-        gen = torch.Generator(device=device).manual_seed(0)
+        gen = torch.Generator(device=device).manual_seed(seed)
         prompt_embeds, text_ids, cond_lat, cond_ids, _, _ = _prepare_prompt_and_condition(
             pipe, prompt=prompt, full_image=full_image, generator=gen, device=device,
             overlap_preparation=True, low_image=None, max_sequence_length=256,
@@ -485,8 +516,7 @@ def _run_4step_multistep(pipe: Any, *, prompt: str, full_image: Any, stage_timin
             batch_size=1, num_latents_channels=pipe.transformer.config.in_channels // 4,
             height=height, width=width, dtype=prompt_embeds.dtype, device=device, generator=gen,
         )
-        gh, gw = height // (pipe.vae_scale_factor * 2), width // (pipe.vae_scale_factor * 2)
-        timesteps, _ = pipe._get_timesteps_cached(gh * gw, 4, device)
+        timesteps, _ = pipe._get_timesteps_cached(gh_out * gw_out, 4, device)
         pipe._num_timesteps = 4
         pipe.scheduler.set_begin_index(0)
         pipe.scheduler._step_index = 0
@@ -496,6 +526,7 @@ def _run_4step_multistep(pipe: Any, *, prompt: str, full_image: Any, stage_timin
         pipe._denoiser_request_generation = getattr(pipe, "_denoiser_request_generation", 0) + 1
         pipe._denoiser_static_suffix_key = None
         pipe._denoiser_static_ids_key = None
+        pipe.transformer._klein_layout_tag = layout_tag
 
         modes = ("step1", "step2", "step3", "step4")
         for s_idx in range(4):
@@ -505,12 +536,13 @@ def _run_4step_multistep(pipe: Any, *, prompt: str, full_image: Any, stage_timin
                 pipe, latents=latents, latent_ids=latent_ids,
                 image_latents=cond_lat, image_latent_ids=cond_ids,
                 prompt_embeds=prompt_embeds, text_ids=text_ids, timestep=timesteps[s_idx],
+                layout_tag=layout_tag,
             )
             latents = pipe.scheduler.step(noise_pred, timesteps[s_idx], latents, return_dict=False)[0]
             _mark(f"step_{s_idx + 1}")
 
         pipe._current_timestep = None
-        vae_lat = _to_vae_latents(pipe, latents, latent_ids, gh, gw)
+        vae_lat = _to_vae_latents(pipe, latents, latent_ids, gh_out, gw_out)
         decoded = _decode(pipe, vae_lat)
         u8 = (
             decoded.float().mul_(0.5).add_(0.5).clamp_(0.0, 1.0).mul_(255.0).round_()
@@ -524,4 +556,25 @@ def _run_4step_multistep(pipe: Any, *, prompt: str, full_image: Any, stage_timin
         for (_, e0), (l1, e1) in zip(_ev[:-1], _ev[1:]):
             stage_timings[l1] = round(float(e0.elapsed_time(e1)), 3)
         stage_timings["total"] = round(float(_ev[0][1].elapsed_time(_ev[-1][1])), 3)
+
+    if trace_info is not None:
+        trace_info.update(
+            {
+                "ref_hw": [ref_h, ref_w],
+                "out_hw": [height, width],
+                "actual_pil_wh": list(img.size),
+                "layout_tag": list(layout_tag),
+                "ref_tokens": int(cond_lat.shape[1]),
+                "out_tokens": int(latents.shape[1]),
+                "total_image_tokens": int(cond_lat.shape[1] + latents.shape[1]),
+                "rope_cache_entries": len(getattr(pipe, "_rotary_embeddings_cache", {})),
+            }
+        )
+        if cg_before is not None and isinstance(cg_stats, dict):
+            trace_info["cudagraph_delta"] = {
+                "captures": int(cg_stats["captures"]) - int(cg_before["captures"]),
+                "replays": int(cg_stats["replays"]) - int(cg_before["replays"]),
+                "layout_switches": int(cg_stats["layout_switches"]) - int(cg_before["layout_switches"]),
+                "total_graphs_cached": len(getattr(pipe.transformer, "_klein_cudagraph_cache", {})),
+            }
     return img, {}

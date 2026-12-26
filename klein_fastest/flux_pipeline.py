@@ -760,15 +760,22 @@ class Flux2KleinPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
         self,
         img_ids: torch.Tensor,
         txt_ids: torch.Tensor,
+        *,
+        cache_tag: Any = None,
     ) -> tuple[
         tuple[torch.Tensor, torch.Tensor],
         tuple[torch.Tensor, torch.Tensor],
         tuple[torch.Tensor, torch.Tensor],
     ]:
-        """Keep fixed-shape Flux2 RoPE tensors resident across steps and requests."""
+        """Keep fixed-shape Flux2 RoPE tensors resident across steps and requests.
+
+        ``cache_tag`` MUST distinguish spatial layouts that share the same token count
+        (for example 576x384 vs 384x576, which both have 864 tokens per plane).
+        """
         img_ids_2d = img_ids[0] if img_ids.ndim == 3 else img_ids
         txt_ids_2d = txt_ids[0] if txt_ids.ndim == 3 else txt_ids
         key = (
+            cache_tag,
             tuple(img_ids_2d.shape),
             tuple(txt_ids_2d.shape),
             str(img_ids_2d.device),

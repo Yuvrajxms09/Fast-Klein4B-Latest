@@ -90,6 +90,78 @@ def _default_spec() -> list[dict[str, str]]:
     return items
 
 
+def _decoupled_verify_spec() -> list[dict[str, str]]:
+    """Comprehensive multi-aspect + decoupled cross-aspect verification suite."""
+    return [
+        # 1. Baseline 3:2 -> match_input (3:2 576x384)
+        {
+            "image_key": "blue_car_3x2",
+            "image_path": "/root/eval_inputs/blue_car_resize.jpeg",
+            "prompt": "make the blue car black",
+            "output_spec": "match_input",
+        },
+        # 2. Landscape bird (1200x742) -> match_input (3:2 576x384)
+        {
+            "image_key": "bird_landscape",
+            "image_path": "/root/eval_inputs/bird_reference.jpg",
+            "prompt": "change the color of the bird to pink",
+            "output_spec": "match_input",
+        },
+        # 3. Portrait Deadpool (495x619, 4:5) -> match_input (4:5 416x528) - head & boots preserved!
+        {
+            "image_key": "deadpool_4x5_match",
+            "image_path": "/root/eval_inputs/deadpool_reference.jpg",
+            "prompt": "change the red suit to blue",
+            "output_spec": "match_input",
+        },
+        # 4. Decoupled cross-aspect: Deadpool (4:5 ref 416x528) -> 3:2 output (576x384)
+        {
+            "image_key": "deadpool_4x5_to_3x2",
+            "image_path": "/root/eval_inputs/deadpool_reference.jpg",
+            "prompt": "change the red suit to blue",
+            "output_spec": "3:2",
+        },
+        # 5. Orientation-swap graph sharing: Portrait (1023x1537, 2:3) -> match_input (2:3 384x576)
+        #    Shares the 1728-token CUDA graph with 576x384 while switching 2D RoPE layout!
+        {
+            "image_key": "portrait_2x3_match",
+            "image_path": "/root/eval_inputs/portrait_reference.jpg",
+            "prompt": "make him wear black sunglasses",
+            "output_spec": "match_input",
+        },
+        # 6. Decoupled cross-aspect: Portrait (2:3 ref 384x576) -> 3:2 output (576x384)
+        {
+            "image_key": "portrait_2x3_to_3x2",
+            "image_path": "/root/eval_inputs/portrait_reference.jpg",
+            "prompt": "make him wear black sunglasses",
+            "output_spec": "3:2",
+        },
+        # 7. Exact 1024x1024 (1:1) input -> 3:2 output (576x384) [ref=464x464 (841 tok) + out=576x384 (864 tok) = 1705 tok]
+        {
+            "image_key": "square1024_to_3x2",
+            "image_path": "/root/eval_inputs/deadpool_reference.jpg",
+            "synthetic_square_1024": "true",
+            "prompt": "make it night time in the image",
+            "output_spec": "3:2",
+        },
+        # 8. Exact 1024x1024 (1:1) input -> match_input (1:1 464x464) [841 + 841 = 1682 tok]
+        {
+            "image_key": "square1024_match",
+            "image_path": "/root/eval_inputs/portrait_reference.jpg",
+            "synthetic_square_1024": "true",
+            "prompt": "make him bald",
+            "output_spec": "match_input",
+        },
+        # 9. Round-trip back to 3:2 blue_car after 4 other buckets: verifies 0 recaptures & 0 graph corruption
+        {
+            "image_key": "blue_car_roundtrip",
+            "image_path": "/root/eval_inputs/blue_car_resize.jpeg",
+            "prompt": "put the blue car in a night scene",
+            "output_spec": "match_input",
+        },
+    ]
+
+
 @app.function(
     image=MODAL_IMAGE,
     gpu="RTX-PRO-6000",
@@ -100,10 +172,11 @@ def _default_spec() -> list[dict[str, str]]:
 def run_inference(
     run_tag: str = "klein_fastest_verify",
     spec_items: list[dict[str, str]] | None = None,
-    preprocess_mode: str = "center_crop",
+    preprocess_mode: str = "decoupled",
+    output_spec: str = "match_input",
 ) -> dict[str, Any]:
     import torch
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     if not spec_items:
         spec_items = _default_spec()
@@ -115,6 +188,7 @@ def run_inference(
 
     _prepare_modal_runtime()
     from cuda_kernels.triton_qkv import SAGE_ATTENTION_BACKEND
+    from klein_fastest.buckets import prepare_decoupled_for_klein
     from klein_fastest.flux_pipeline import Flux2KleinPipeline
     from klein_fastest.optimizations import (
         calibrate_torchao_nvfp4_activation_scales,
@@ -165,37 +239,64 @@ def run_inference(
     pipe._get_vae_bn_constants(torch.empty((), device=pipe.vae.bn.running_mean.device, dtype=pipe.vae.dtype))
     pipe.transformer.set_attention_backend("native")
 
-    prepared_images: dict[str, torch.Tensor] = {}
+    prepared_entries: dict[str, dict[str, Any]] = {}
     for item in spec_items:
         img_key = item["image_key"]
-        if img_key in prepared_images:
+        item_out_spec = item.get("output_spec", output_spec)
+        cache_key = f"{img_key}::{item_out_spec}"
+        if cache_key in prepared_entries:
             continue
         raw_pil = Image.open(item["image_path"]).convert("RGB")
-        if preprocess_mode == "center_crop":
+        if item.get("synthetic_square_1024") == "true":
+            raw_pil = ImageOps.fit(raw_pil, (1024, 1024), method=Image.Resampling.LANCZOS)
+        if preprocess_mode == "decoupled":
+            plan = prepare_decoupled_for_klein(raw_pil, output_spec=item_out_spec, upscale_method="lanczos")
+            pil_img = plan.ref_pil
+            ref_h, ref_w = plan.ref_bucket.hw
+            out_h, out_w = plan.out_bucket.hw
+            plan_trace = plan.to_trace_dict()
+        elif preprocess_mode == "center_crop":
             pil_img = prepare_pil_for_klein(raw_pil, width=576, height=384, mode="center_crop", upscale_method="lanczos")
+            ref_h, ref_w = 384, 576
+            out_h, out_w = 384, 576
+            plan_trace = {"mode": "center_crop", "ref_size": "576x384", "out_size": "576x384"}
         else:
             pil_img = raw_pil.resize((576, 384))
-        prep = pipe.image_processor.preprocess(pil_img, height=384, width=576, resize_mode="crop")
+            ref_h, ref_w = 384, 576
+            out_h, out_w = 384, 576
+            plan_trace = {"mode": preprocess_mode, "ref_size": "576x384", "out_size": "576x384"}
+
+        prep = pipe.image_processor.preprocess(pil_img, height=ref_h, width=ref_w, resize_mode="crop")
         if prep.device.type == "cpu" and not prep.is_pinned():
             prep = prep.pin_memory()
-        prepared_images[img_key] = prep
+        prepared_entries[cache_key] = {
+            "tensor": prep,
+            "ref_hw": (ref_h, ref_w),
+            "out_hw": (out_h, out_w),
+            "plan": plan_trace,
+        }
 
     fuse_qwen3_qkv_and_gate_up(pipe.text_encoder.model)
     _build_sm120_nvfp4_extension()
 
-    first_key = spec_items[0]["image_key"]
     static_scales, qwen_scales, _ = load_calibrated_static_nvfp4_scales(
         pipe.transformer,
         pipe.text_encoder.model,
         device="cuda",
     )
     if static_scales is None:
-        cal_keys = list(prepared_images.keys())[:2]
+        cal_entries = list(prepared_entries.values())[:2]
 
         def _cal_tf():
-            for k in cal_keys:
+            for ent in cal_entries:
                 pipe._prompt_cache.clear()
-                _run_4step_multistep(pipe, prompt="make the subject dark at night", full_image=prepared_images[k])
+                _run_4step_multistep(
+                    pipe,
+                    prompt="make the subject dark at night",
+                    full_image=ent["tensor"],
+                    output_height=ent["out_hw"][0],
+                    output_width=ent["out_hw"][1],
+                )
 
         raw_tf, _ = calibrate_torchao_nvfp4_activation_scales(pipe.transformer, _cal_tf)
         static_scales = {k: v * 1.15 for k, v in raw_tf.items()}
@@ -248,9 +349,24 @@ def run_inference(
     install_transformer_eager_cudagraph(pipe.transformer)
     install_taef2_eager_cudagraph(pipe.vae)
 
-    for w in range(3):
-        pipe._prompt_cache.clear()
-        _run_4step_multistep(pipe, prompt=f"warmup prompt {w}", full_image=prepared_images[first_key])
+    # Pre-warm every unique (ref_hw, out_hw) shape in the suite (just like production startup)
+    seen_shapes: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+    for ent in prepared_entries.values():
+        shape_pair = (ent["ref_hw"], ent["out_hw"])
+        if shape_pair in seen_shapes:
+            continue
+        seen_shapes.add(shape_pair)
+        for w in range(2):
+            pipe._prompt_cache.clear()
+            _run_4step_multistep(
+                pipe,
+                prompt=f"warmup shape {shape_pair} {w}",
+                full_image=ent["tensor"],
+                output_height=ent["out_hw"][0],
+                output_width=ent["out_hw"][1],
+            )
+    torch.cuda.synchronize()
+    warmup_cg_stats = dict(getattr(pipe.transformer, "_klein_cudagraph_stats", {}))
 
     out_dir = Path("/mnt/flux2-klein-4b-assets/bench_outputs_klein_fastest") / run_tag
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -261,10 +377,22 @@ def run_inference(
     for idx, item in enumerate(spec_items, start=1):
         img_key = item["image_key"]
         prompt = item["prompt"]
+        item_out_spec = item.get("output_spec", output_spec)
+        ent = prepared_entries[f"{img_key}::{item_out_spec}"]
         pipe._prompt_cache.clear()
+        stage_timings: dict[str, Any] = {}
+        trace_info: dict[str, Any] = {}
         img, _, w_ms, _ = _timed_call(
             torch,
-            lambda k=img_key, pr=prompt: _run_4step_multistep(pipe, prompt=pr, full_image=prepared_images[k]),
+            lambda e=ent, pr=prompt, st=stage_timings, tr=trace_info: _run_4step_multistep(
+                pipe,
+                prompt=pr,
+                full_image=e["tensor"],
+                output_height=e["out_hw"][0],
+                output_width=e["out_hw"][1],
+                stage_timings=st,
+                trace_info=tr,
+            ),
         )
         fname = f"{idx:02d}_{img_key}_{_slug(prompt)}.png"
         saved.append((fname, img))
@@ -274,11 +402,22 @@ def run_inference(
                 "index": idx,
                 "image_key": img_key,
                 "prompt": prompt,
+                "output_spec": item_out_spec,
                 "filename": fname,
                 "inference_ms": round(w_ms, 2),
+                "plan": ent["plan"],
+                "stage_timings_ms": stage_timings,
+                "trace": trace_info,
             }
         )
-        print(f"[klein_fastest] [{idx:02d}/{len(spec_items):02d}] {w_ms:.2f} ms | {img_key} | {prompt}")
+        cg_d = trace_info.get("cudagraph_delta", {})
+        print(
+            f"[klein_fastest] [{idx:02d}/{len(spec_items):02d}] {w_ms:.2f} ms | "
+            f"{img_key} | ref={ent['plan'].get('ref_size')} -> out={ent['plan'].get('out_size')} "
+            f"(actual={img.size[0]}x{img.size[1]}) | tok={trace_info.get('total_image_tokens')} | "
+            f"cg_cap={cg_d.get('captures')} cg_rep={cg_d.get('replays')} cg_sw={cg_d.get('layout_switches')} | "
+            f"{prompt}"
+        )
 
     for fn, im in saved:
         im.save(out_dir / fn)
@@ -288,14 +427,19 @@ def run_inference(
         "config": "klein_fastest",
         "run_tag": run_tag,
         "preprocess_mode": preprocess_mode,
+        "output_spec": output_spec,
         "inference_summary_ms": summary,
+        "warmup_cudagraph_stats": warmup_cg_stats,
+        "final_cudagraph_stats": dict(getattr(pipe.transformer, "_klein_cudagraph_stats", {})),
         "samples": records,
     }
     (out_dir / "benchmark.json").write_text(json.dumps(res, indent=2, sort_keys=True), encoding="utf-8")
     MODEL_VOLUME.commit()
     print(
         f"DONE [klein_fastest] mean={summary['mean']:.2f} ms "
-        f"median={summary['median']:.2f} ms min={summary['min']:.2f} ms"
+        f"median={summary['median']:.2f} ms min={summary['min']:.2f} ms "
+        f"total_graphs={len(getattr(pipe.transformer, '_klein_cudagraph_cache', {}))} "
+        f"rope_entries={len(getattr(pipe, '_rotary_embeddings_cache', {}))}"
     )
     return res
 
@@ -304,9 +448,21 @@ def run_inference(
 def main(
     run_tag: str = "klein_fastest_verify",
     spec_json: str = "",
-    preprocess_mode: str = "center_crop",
+    preprocess_mode: str = "decoupled",
+    output_spec: str = "match_input",
+    decoupled_verify: bool = False,
 ) -> None:
-    spec_items = json.loads(Path(spec_json).read_text(encoding="utf-8")) if spec_json else _default_spec()
-    res = run_inference.remote(run_tag=run_tag, spec_items=spec_items, preprocess_mode=preprocess_mode)
+    if spec_json:
+        spec_items = json.loads(Path(spec_json).read_text(encoding="utf-8"))
+    elif decoupled_verify:
+        spec_items = _decoupled_verify_spec()
+    else:
+        spec_items = _default_spec()
+    res = run_inference.remote(
+        run_tag=run_tag,
+        spec_items=spec_items,
+        preprocess_mode=preprocess_mode,
+        output_spec=output_spec,
+    )
     s = res["inference_summary_ms"]
     print(f"Inference time: mean={s['mean']:.2f} ms, median={s['median']:.2f} ms, min={s['min']:.2f} ms")
